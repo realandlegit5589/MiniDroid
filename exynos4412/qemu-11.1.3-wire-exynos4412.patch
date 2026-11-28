@@ -1,8 +1,8 @@
 diff --git a/hw/arm/Kconfig b/hw/arm/Kconfig
-index 6f5b2ad..e19f95a 100644
+index 6f5b2ad..d92e408 100644
 --- a/hw/arm/Kconfig
 +++ b/hw/arm/Kconfig
-@@ -65,6 +65,13 @@ config EXYNOS4
+@@ -65,6 +65,16 @@ config EXYNOS4
      select USB_EHCI_SYSBUS
      select OR_IRQ
  
@@ -12,15 +12,18 @@ index 6f5b2ad..e19f95a 100644
 +    depends on TCG && ARM
 +    select EXYNOS4
 +    select USB_HID
++    select USB_OHCI_SYSBUS
++    select BITBANG_I2C
++    imply USB_AUDIO
 +
  config INTEGRATOR
      bool
      default y
 diff --git a/hw/arm/meson.build b/hw/arm/meson.build
-index 4233a80..0db53ac 100644
+index 4233a80..5af3e76 100644
 --- a/hw/arm/meson.build
 +++ b/hw/arm/meson.build
-@@ -101,6 +101,12 @@ arm_common_ss.add(when: 'CONFIG_XEN', if_true: files(
+@@ -101,6 +101,14 @@ arm_common_ss.add(when: 'CONFIG_XEN', if_true: files(
  arm_common_ss.add(when: 'CONFIG_ARM_SMMUV3', if_true: files('smmu-common.c'))
  arm_common_ss.add(when: 'CONFIG_COLLIE', if_true: files('collie.c'))
  arm_common_ss.add(when: 'CONFIG_EXYNOS4', if_true: files('exynos4_boards.c'))
@@ -28,6 +31,8 @@ index 4233a80..0db53ac 100644
 +  'exynos4412/exynos4412.c',
 +  'exynos4412/exynos4412_devices.c',
 +  'exynos4412/galaxys3.c',
++  'exynos4412/s3_power.c',
++  'exynos4412/usb_netserial.c',
 +  'exynos4412/usb_touchscreen.c',
 +))
  arm_common_ss.add(when: 'CONFIG_MAX78000FTHR', if_true: files('max78000fthr.c'))

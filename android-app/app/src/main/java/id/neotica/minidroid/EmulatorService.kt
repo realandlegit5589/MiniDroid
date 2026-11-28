@@ -159,8 +159,14 @@ class EmulatorService : Service() {
             val bootLog = ImageInstaller.bootLogFile(this)
             bootLog.delete()
 
+            // Host DNS servers for slirp (guest uses 10.0.2.3 via minidroid-netd)
+            val resolvFile = File(filesDir, "resolv.conf")
+            writeHostResolvConf(resolvFile, null)
+            registerHostDnsSync(resolvFile)
+
             // Galaxy S3 GT-I9300 on the Exynos4412 board: stock kernel + ramdisk,
-            // eMMC on SDHCI2, console on UART2 (ttySAC2), touch + keyboard on USB.
+            // eMMC on SDHCI2, console on UART2 (ttySAC2), touch + keyboard on USB,
+            // IP networking over usb-netserial (SLIP -> slirp), USB audio card.
             val cpus = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
             val cmd = listOf(
                 qemuBin.absolutePath,
@@ -174,6 +180,10 @@ class EmulatorService : Service() {
                 "-drive", "if=sd,index=0,format=raw,file=${ImageInstaller.emmcFile(this).absolutePath}",
                 "-device", "usb-touchscreen",
                 "-device", "usb-kbd",
+                "-netdev", "user,id=n0,hostfwd=tcp:127.0.0.1:$ADB_PORT-10.0.2.15:5555",
+                "-device", "usb-netserial,netdev=n0",
+                "-audiodev", "none,id=snd0",
+                "-device", "usb-audio,audiodev=snd0",
                 "-serial", "null",
                 "-serial", "null",
                 "-serial", "file:${bootLog.absolutePath}",
@@ -184,6 +194,7 @@ class EmulatorService : Service() {
             val pb = ProcessBuilder(cmd)
             pb.directory(filesDir)
             pb.environment()["TMPDIR"] = cacheDir.absolutePath
+            pb.environment()["SLIRP_RESOLV_CONF"] = resolvFile.absolutePath
             pb.redirectErrorStream(true)
 
             if (httpServer == null) {

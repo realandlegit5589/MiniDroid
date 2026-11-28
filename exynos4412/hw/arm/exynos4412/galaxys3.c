@@ -39,6 +39,7 @@
 #include "target/arm/cpu-qom.h"
 #include "exynos4412.h"
 #include "exynos4412_irom.h"
+#include "s3_power.h"
 
 #define GALAXYS3_BOARD_ID   3765    /* MACH_SMDK4412 */
 #define GALAXYS3_EMMC_SDHCI 2
@@ -134,6 +135,10 @@ static void galaxys3_init(MachineState *machine)
     sysbus_realize(SYS_BUS_DEVICE(&gms->soc), &error_fatal);
 
     galaxys3_attach_emmc(gms);
+
+    /* PMIC (I2C0), charger/MUIC MFD (I2C4), fuel gauge (GPIO I2C 14) */
+    s3_power_attach(gms->soc.i2c[0], gms->soc.i2c[4], gms->soc.i2c_fuel,
+                    OBJECT(machine));
 
     gms->keys = qemu_input_handler_register(DEVICE(&gms->soc),
                                             &galaxys3_key_handler);

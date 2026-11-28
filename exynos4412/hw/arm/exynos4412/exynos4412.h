@@ -51,12 +51,14 @@
 #define EXYNOS4412_SDHCI_BASE       0x12510000   /* + 0x10000 * n, n = 0..3 */
 #define EXYNOS4412_DWMMC_BASE       0x12550000
 #define EXYNOS4412_EHCI_BASE        0x12580000
+#define EXYNOS4412_OHCI_BASE        0x12590000
 #define EXYNOS4412_PDMA0_BASE       0x12680000
 #define EXYNOS4412_PDMA1_BASE       0x12690000
 #define EXYNOS4412_MDMA1_BASE       0x12850000
 #define EXYNOS4412_UART_BASE        0x13800000   /* + 0x10000 * n, n = 0..3 */
 #define EXYNOS4412_I2C_BASE         0x13860000   /* + 0x10000 * n, n = 0..7 */
 #define EXYNOS4412_PWM_BASE         0x139D0000
+#define EXYNOS4412_ADC_BASE         0x13910000
 #define EXYNOS4412_GPIO_AUDIO_BASE  0x03860000
 #define EXYNOS4412_GPIO_C2C_BASE    0x106E0000
 
@@ -116,6 +118,7 @@ struct Exynos4412State {
     DeviceState *sdhci[EXYNOS4412_SDHCI_NUMBER];
     DeviceState *fimd;
     I2CBus *i2c[EXYNOS4412_I2C_NUMBER];
+    I2CBus *i2c_fuel;          /* i2c-gpio bus 14 on GPF1(4)/GPF1(5) */
 
     MemoryRegion irom;
     MemoryRegion irom_mirror;
@@ -144,5 +147,6 @@ void exynos4412_set_gpx_input(Exynos4412State *s, int pin, bool level);
 #define TYPE_EXYNOS4412_DWMMC    "exynos4412.dwmmc"
 #define TYPE_EXYNOS4412_TMU      "exynos4412.tmu"
 #define TYPE_EXYNOS4412_REGFILE  "exynos4412.regfile"
+#define TYPE_EXYNOS4412_ADC      "exynos4412.adc"
 
 #endif /* HW_ARM_EXYNOS4412_H */

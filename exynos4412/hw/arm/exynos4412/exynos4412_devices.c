@@ -26,6 +26,7 @@
 #include "hw/core/irq.h"
 #include "hw/core/qdev-properties.h"
 #include "system/runstate.h"
+#include "hw/i2c/bitbang_i2c.h"
 #include "exynos4412.h"
 
 /* ------------------------------------------------------------------------
@@ -750,6 +751,13 @@ struct E4412GpioState {
     uint8_t input[GPIO_SIZE / 0x20];    /* external level per bank */
     uint32_t eint_con[4], eint_flt[8], eint_mask[4], eint_pend[4];
     qemu_irq out[17];
+
+    /* Optional open-drain bit-bang I2C (i2c-gpio) on one bank */
+    uint32_t bb_bank;           /* bank offset, 0 = disabled */
+    uint32_t bb_scl, bb_sda;    /* pin numbers within the bank */
+    I2CBus *bb_bus;
+    bitbang_i2c_interface bb;
+    int bb_sda_in;              /* level driven back by the slave */
 };
 
 static void gpio_eint_update(E4412GpioState *s)
@@ -815,6 +823,8 @@ static void gpio_set_input(void *opaque, int n, int level)
     gpio_eint_update(s);
 }
 
+static int gpio_line_level(E4412GpioState *s, int pin);
+
 static uint64_t gpio_read(void *opaque, hwaddr off, unsigned size)
 {
     E4412GpioState *s = opaque;
@@ -842,9 +852,35 @@ static uint64_t gpio_read(void *opaque, hwaddr off, unsigned size)
                 out_mask |= 1 << pin;
             }
         }
-        return (s->regs[off >> 2] & out_mask) | (s->input[bank] & ~out_mask);
+        uint32_t v = (s->regs[off >> 2] & out_mask) | (s->input[bank] & ~out_mask);
+        if (s->bb_bus && (off - 4) == s->bb_bank) {
+            /* Open drain: the line is low if anyone pulls it low */
+            v &= ~(1u << s->bb_sda);
+            if (s->bb_sda_in && gpio_line_level(s, s->bb_sda)) {
+                v |= 1u << s->bb_sda;
+            }
+        }
+        return v;
     }
     return s->regs[off >> 2];
+}
+
+static int gpio_line_level(E4412GpioState *s, int pin)
+{
+    uint32_t con = s->regs[s->bb_bank >> 2];
+    uint32_t dat = s->regs[(s->bb_bank + 4) >> 2];
+    bool output = ((con >> (pin * 4)) & 0xf) == 1;
+
+    /* i2c-gpio drives low as output-0 and releases the line as input */
+    return (output && !((dat >> pin) & 1)) ? 0 : 1;
+}
+
+static void gpio_bitbang_update(E4412GpioState *s)
+{
+    s->bb_sda_in = bitbang_i2c_set(&s->bb, BITBANG_I2C_SDA,
+                                   gpio_line_level(s, s->bb_sda));
+    s->bb_sda_in = bitbang_i2c_set(&s->bb, BITBANG_I2C_SCL,
+                                   gpio_line_level(s, s->bb_scl));
 }
 
 static void gpio_write(void *opaque, hwaddr off, uint64_t val, unsigned size)
@@ -877,6 +913,9 @@ static void gpio_write(void *opaque, hwaddr off, uint64_t val, unsigned size)
         return;
     }
     s->regs[off >> 2] = val;
+    if (s->bb_bus && (off == s->bb_bank || off == s->bb_bank + 4)) {
+        gpio_bitbang_update(s);
+    }
 }
 
 static const MemoryRegionOps gpio_ops = {
@@ -901,6 +940,17 @@ static void gpio_init(Object *obj)
     memset(s->input, 0xff, sizeof(s->input));
 }
 
+static void gpio_realize(DeviceState *dev, Error **errp)
+{
+    E4412GpioState *s = EXYNOS4412_GPIO(dev);
+
+    if (s->bb_bank) {
+        s->bb_bus = i2c_init_bus(dev, "i2c");
+        bitbang_i2c_init(&s->bb, s->bb_bus);
+        s->bb_sda_in = 1;
+    }
+}
+
 static void gpio_reset(DeviceState *dev)
 {
     E4412GpioState *s = EXYNOS4412_GPIO(dev);
@@ -916,11 +966,15 @@ static void gpio_reset(DeviceState *dev)
 
 static const Property gpio_props[] = {
     DEFINE_PROP_BOOL("eint", E4412GpioState, eint, false),
+    DEFINE_PROP_UINT32("bitbang-bank", E4412GpioState, bb_bank, 0),
+    DEFINE_PROP_UINT32("bitbang-scl", E4412GpioState, bb_scl, 0),
+    DEFINE_PROP_UINT32("bitbang-sda", E4412GpioState, bb_sda, 1),
 };
 
 static void gpio_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
+    dc->realize = gpio_realize;
     device_class_set_legacy_reset(dc, gpio_reset);
     device_class_set_props(dc, gpio_props);
 }
@@ -1158,9 +1212,110 @@ static void tmu_init(Object *obj)
     sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
 }
 
+/* ------------------------------------------------------------------------
+ * 12-bit ADC (0x13910000, plat-samsung/adc.c TYPE_ADCV4)
+ *
+ *   ADCCON  0x00  bit 0 ENABLE_START -> conversion completes at once,
+ *                 bit 15 ECFLG set, interrupt raised
+ *   ADCDAT0 0x0C  sample of the channel selected in ADCMUX (0x1C)
+ *   ADCCLRINT 0x18 write clears the interrupt
+ *
+ * Channel values (12-bit): ch2 = battery thermistor, 992 = 25.0 C in the
+ * M0 table (midas-thermistor.c); other channels read mid-scale.
+ * ---------------------------------------------------------------------- */
+
+OBJECT_DECLARE_SIMPLE_TYPE(E4412AdcState, EXYNOS4412_ADC)
+
+struct E4412AdcState {
+    SysBusDevice parent_obj;
+    MemoryRegion iomem;
+    uint32_t con, tsc, dly, mux;
+    uint16_t value[16];
+    qemu_irq irq;
+};
+
+static uint64_t adc_read(void *opaque, hwaddr off, unsigned size)
+{
+    E4412AdcState *s = opaque;
+
+    switch (off) {
+    case 0x00: return s->con;
+    case 0x04: return s->tsc;
+    case 0x08: return s->dly;
+    case 0x0c: return s->value[s->mux & 0xf];
+    case 0x10: return 0;
+    case 0x1c: return s->mux;
+    default:   return 0;
+    }
+}
+
+static void adc_write(void *opaque, hwaddr off, uint64_t val, unsigned size)
+{
+    E4412AdcState *s = opaque;
+
+    switch (off) {
+    case 0x00:
+        s->con = val & ~1u;             /* ENABLE_START self-clears */
+        if (val & 1) {
+            s->con |= 1u << 15;         /* ECFLG: conversion done */
+            qemu_irq_raise(s->irq);
+        }
+        break;
+    case 0x04: s->tsc = val; break;
+    case 0x08: s->dly = val; break;
+    case 0x18:                          /* ADCCLRINT */
+    case 0x20:                          /* ADCCLRINTPNDNUP */
+        s->con &= ~(1u << 15);
+        qemu_irq_lower(s->irq);
+        break;
+    case 0x1c: s->mux = val; break;
+    }
+}
+
+static const MemoryRegionOps adc_ops = {
+    .read = adc_read,
+    .write = adc_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 4, .max_access_size = 4 },
+};
+
+static void adc_init(Object *obj)
+{
+    E4412AdcState *s = EXYNOS4412_ADC(obj);
+
+    memory_region_init_io(&s->iomem, obj, &adc_ops, s, "exynos4412.adc",
+                          0x100);
+    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
+    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
+}
+
+static void adc_reset(DeviceState *dev)
+{
+    E4412AdcState *s = EXYNOS4412_ADC(dev);
+
+    s->con = 0x3fc4;
+    s->tsc = s->dly = s->mux = 0;
+    for (int i = 0; i < 16; i++) {
+        s->value[i] = 2048;
+    }
+    s->value[2] = 992;      /* battery thermistor: 25.0 C */
+}
+
+static void adc_class_init(ObjectClass *klass, const void *data)
+{
+    device_class_set_legacy_reset(DEVICE_CLASS(klass), adc_reset);
+}
+
 /* ---------------------------------------------------------------------- */
 
 static const TypeInfo exynos4412_device_types[] = {
+    {
+        .name = TYPE_EXYNOS4412_ADC,
+        .parent = TYPE_SYS_BUS_DEVICE,
+        .instance_size = sizeof(E4412AdcState),
+        .instance_init = adc_init,
+        .class_init = adc_class_init,
+    },
     {
         .name = TYPE_EXYNOS4412_COMBINER,
         .parent = TYPE_SYS_BUS_DEVICE,

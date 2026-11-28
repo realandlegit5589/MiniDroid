@@ -29,6 +29,7 @@
 #include "hw/misc/a9scu.h"
 #include "hw/sd/sdhci.h"
 #include "hw/usb/hcd-ehci.h"
+#include "hw/usb/hcd-ohci.h"
 #include "system/address-spaces.h"
 #include "system/system.h"
 #include "target/arm/cpu.h"
@@ -276,7 +277,15 @@ static void exynos4412_realize(DeviceState *socdev, Error **errp)
         sysbus_connect_irq(busdev, i, exynos4412_spi(s, E4412_SPI_EINT0 + i));
     }
     sysbus_connect_irq(busdev, 16, exynos4412_spi(s, E4412_SPI_EINT16_31));
-    create_simple(TYPE_EXYNOS4412_GPIO, EXYNOS4412_GPIO_LEFT_BASE);
+    /* Left block: GPF1(4)=SCL, GPF1(5)=SDA carry the MAX17047 fuel gauge
+     * (i2c-gpio bus 14, GPIO_FUEL_SCL/SDA in gpio-rev00-m0.h) */
+    dev = qdev_new(TYPE_EXYNOS4412_GPIO);
+    qdev_prop_set_uint32(dev, "bitbang-bank", 0x1a0);
+    qdev_prop_set_uint32(dev, "bitbang-scl", 4);
+    qdev_prop_set_uint32(dev, "bitbang-sda", 5);
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, EXYNOS4412_GPIO_LEFT_BASE);
+    s->i2c_fuel = (I2CBus *)qdev_get_child_bus(dev, "i2c");
     create_simple(TYPE_EXYNOS4412_GPIO, EXYNOS4412_GPIO_AUDIO_BASE);
     create_simple(TYPE_EXYNOS4412_GPIO, EXYNOS4412_GPIO_C2C_BASE);
 
@@ -328,9 +337,39 @@ static void exynos4412_realize(DeviceState *socdev, Error **errp)
     sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0,
                        exynos4412_spi(s, E4412_SPI_MIPIDSI0));
 
-    /*** USB host ***/
-    sysbus_create_simple(TYPE_EXYNOS4210_EHCI, EXYNOS4412_EHCI_BASE,
-                         exynos4412_spi(s, E4412_SPI_USB_HOST));
+    /*** ADC (battery thermistor on channel 2) ***/
+    dev = create_simple(TYPE_EXYNOS4412_ADC, EXYNOS4412_ADC_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0,
+                       exynos4412_combiner_irq(s, 10, 3));
+
+    /*** USB host: EHCI (high speed) + OHCI companion (full/low speed),
+     * sharing IRQ_USB_HOST like the real s5p-ehci/s5p-ohci pair ***/
+    {
+        DeviceState *usb_or = qdev_new(TYPE_OR_IRQ);
+        DeviceState *ehci, *ohci;
+        BusState *ehci_bus;
+
+        qdev_prop_set_uint16(usb_or, "num-lines", 2);
+        qdev_realize_and_unref(usb_or, NULL, &error_fatal);
+        qdev_connect_gpio_out(usb_or, 0, exynos4412_spi(s, E4412_SPI_USB_HOST));
+
+        ehci = qdev_new(TYPE_EXYNOS4210_EHCI);
+        qdev_prop_set_bit(ehci, "companion-enable", true);
+        sysbus_realize_and_unref(SYS_BUS_DEVICE(ehci), &error_fatal);
+        sysbus_mmio_map(SYS_BUS_DEVICE(ehci), 0, EXYNOS4412_EHCI_BASE);
+        sysbus_connect_irq(SYS_BUS_DEVICE(ehci), 0,
+                           qdev_get_gpio_in(usb_or, 0));
+
+        ehci_bus = QLIST_FIRST(&ehci->child_bus);
+        ohci = qdev_new(TYPE_SYSBUS_OHCI);
+        qdev_prop_set_string(ohci, "masterbus", ehci_bus->name);
+        qdev_prop_set_uint32(ohci, "num-ports", EHCI_PORTS);
+        qdev_prop_set_uint32(ohci, "firstport", 0);
+        sysbus_realize_and_unref(SYS_BUS_DEVICE(ohci), &error_fatal);
+        sysbus_mmio_map(SYS_BUS_DEVICE(ohci), 0, EXYNOS4412_OHCI_BASE);
+        sysbus_connect_irq(SYS_BUS_DEVICE(ohci), 0,
+                           qdev_get_gpio_in(usb_or, 1));
+    }
 
     /*** DMA ***/
     pdma0 = pl330_create(EXYNOS4412_PDMA0_BASE,
@@ -364,7 +403,6 @@ static void exynos4412_realize(DeviceState *socdev, Error **errp)
     create_regfile("exynos4412.audss", 0x03810000, 0x10000);
     create_regfile("exynos4412.i2s0", 0x03830000, 0x10000);
     create_regfile("exynos4412.spi", 0x13920000, 0x30000);
-    create_regfile("exynos4412.adc", 0x126C0000, 0x10000);
     create_regfile("exynos4412.c2c", 0x10540000, 0x10000);
     create_regfile("exynos4412.hsi2c", 0x138E0000, 0x10000);
     create_regfile("exynos4412.ace", 0x10830000, 0x10000);

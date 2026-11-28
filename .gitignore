@@ -33,3 +33,4 @@ android-app/**/*.iml
 android-app/.idea/
 android-app/app/src/main/jniLibs/
 android-app/app/src/main/assets/images/
+__pycache__/

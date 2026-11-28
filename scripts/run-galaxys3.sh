@@ -6,6 +6,8 @@
 #   HEADLESS=1 ...      VNC on 127.0.0.1:5900 instead of a window
 #   SMP=1 ...           number of Cortex-A9 cores (1-4, default 4)
 #   QEMU=path ...       qemu-system-arm to use
+#   ADB_PORT=15555      host port forwarded to the guest's adbd (adb connect)
+#   AUDIODEV=none       QEMU audio backend (pa, alsa, coreaudio, wav, none)
 #
 # Host keys: Home = Home, F7 = Power, F9/PgUp = Volume up, F8/PgDn = Volume
 # down, Esc = Back, Menu/Insert = Menu (via the USB keyboard).  The mouse is
@@ -41,6 +43,10 @@ exec "$QEMU" \
     -drive "if=sd,index=0,format=raw,file=$IMG/emmc.img" \
     -device usb-touchscreen \
     -device usb-kbd \
+    -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:${ADB_PORT:-15555}-10.0.2.15:5555" \
+    -device usb-netserial,netdev=n0 \
+    -audiodev "${AUDIODEV:-none},id=snd0" \
+    -device usb-audio,audiodev=snd0 \
     -serial null -serial null -serial stdio \
     "${DISPLAY_ARGS[@]}" \
     "$@"

@@ -209,6 +209,74 @@ def cpio_files(gz_path):
     return files
 
 
+def cpio_entries(data):
+    """Parse a newc cpio archive into [(name, fields, body)]."""
+    entries, off = [], 0
+    while off + 110 <= len(data) and data[off:off + 6] in (b"070701", b"070702"):
+        fields = [int(data[off + 6 + 8 * i: off + 14 + 8 * i], 16) for i in range(13)]
+        filesize, namesize = fields[6], fields[11]
+        name_off = off + 110
+        name = data[name_off:name_off + namesize - 1].decode("latin1")
+        data_off = (name_off + namesize + 3) & ~3
+        if name == "TRAILER!!!":
+            break
+        entries.append((name, fields, data[data_off:data_off + filesize]))
+        off = (data_off + filesize + 3) & ~3
+    return entries
+
+
+def cpio_build(entries):
+    out = bytearray()
+    for ino, (name, fields, body) in enumerate(entries + [("TRAILER!!!", None, b"")], 1):
+        if fields is None:
+            fields = [0] * 13
+        fields = list(fields)
+        fields[0] = ino
+        fields[6] = len(body)
+        fields[11] = len(name) + 1
+        out += b"070701" + b"".join(b"%08X" % v for v in fields)
+        out += name.encode("latin1") + b"\0"
+        out += b"\0" * ((-len(out)) % 4)
+        out += body
+        out += b"\0" * ((-len(out)) % 4)
+    return bytes(out)
+
+
+MINIDROID_RC = """# MiniDroid galaxys3: emulator services (added by scripts/s3-firmware.py)
+on post-fs-data
+    # usb-netserial link: QEMU user networking (slirp) DNS and ADB over TCP
+    setprop net.dns1 10.0.2.3
+    setprop net.dns2 8.8.8.8
+    setprop service.adb.tcp.port 5555
+
+service minidroid-netd /system/bin/minidroid-netd /dev/ttyUSB0
+    class main
+    user root
+"""
+
+
+def patch_ramdisk(path, report):
+    """Add /init.minidroid.rc to the stock ramdisk and import it."""
+    data = gzip.decompress(open(path, "rb").read())
+    entries = cpio_entries(data)
+    names = [e[0] for e in entries]
+    if "init.minidroid.rc" in names:
+        return
+    shutil.copy(path, path.replace(".cpio.gz", "-stock.cpio.gz"))
+    patched = []
+    for name, fields, body in entries:
+        if name == "init.rc":
+            body = b"import /init.minidroid.rc\n" + body
+        patched.append((name, fields, body))
+    tmpl = next(e[1] for e in entries if e[0] == "init.rc")
+    rc_fields = list(tmpl)
+    rc_fields[1] = 0o100750         # mode
+    patched.append(("init.minidroid.rc", rc_fields, MINIDROID_RC.encode()))
+    with open(path, "wb") as f:
+        f.write(gzip.compress(cpio_build(patched), 9))
+    log(report, "Ramdisk: added /init.minidroid.rc (network helper, DNS, ADB over TCP)")
+
+
 def check_mounts(ramdisk, report):
     files = cpio_files(ramdisk)
     mounts = []
@@ -307,8 +375,10 @@ def apply_fixes(system_raw, workdir, report):
                     continue
                 host = os.path.join(dirpath, fn)
                 guest = "/" + os.path.relpath(host, os.path.join(overlay, "system"))
+                mode = "0100755" if guest.startswith(("/bin/", "/xbin/")) else "0100644"
                 cmds += [f"rm {guest}", f"write {host} {guest}",
-                         f"sif {guest} mode 0100644"]
+                         f"sif {guest} mode {mode}", f"sif {guest} uid 0",
+                         f"sif {guest} gid {2000 if mode == '0100755' else 0}"]
 
     script = os.path.join(workdir, "fixes.debugfs")
     with open(script, "w") as f:
@@ -401,6 +471,8 @@ def cmd_prepare(args):
     stock_cmdline = unpack_bootimg(have("boot.img"), out, report)
     shutil.move(os.path.join(out, "zImage"), os.path.join(out, "zImage"))
     check_mounts(os.path.join(out, "ramdisk.cpio.gz"), report)
+    if not args.no_fixes:
+        patch_ramdisk(os.path.join(out, "ramdisk.cpio.gz"), report)
 
     cmdline = ("console=ttySAC2,115200 loglevel=7 androidboot.console=ttySAC2 "
                "lcdtype=8 vmalloc=144m consoleblank=0 "
