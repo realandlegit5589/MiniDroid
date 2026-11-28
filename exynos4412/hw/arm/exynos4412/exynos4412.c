@@ -344,6 +344,13 @@ static void exynos4412_realize(DeviceState *socdev, Error **errp)
 
     /*** Display: FIMD0 + MIPI-DSI master + mDNIe ***/
     s->fimd = qdev_new("exynos4210.fimd");
+    /*
+     * Samsung's s3cfb programs the window as ARGB8888 (blue in the low
+     * byte), which the stock Mali gralloc fills accordingly.  Mali is not
+     * emulated, and the generic gralloc.default Android falls back to
+     * always renders RGBX8888, so red and blue are exchanged on output.
+     */
+    qdev_prop_set_bit(s->fimd, "swap-red-blue", true);
     object_property_set_link(OBJECT(s->fimd), "framebuffer-memory",
                              OBJECT(sysmem), &error_fatal);
     busdev = SYS_BUS_DEVICE(s->fimd);

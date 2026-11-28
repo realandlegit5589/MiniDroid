@@ -1,0 +1,54 @@
+diff --git a/hw/display/exynos4210_fimd.c b/hw/display/exynos4210_fimd.c
+index 6c062a2..1560d3f 100644
+--- a/hw/display/exynos4210_fimd.c
++++ b/hw/display/exynos4210_fimd.c
+@@ -328,6 +328,7 @@ struct Exynos4210fimdState {
+     uint8_t *ifb;           /* Internal frame buffer */
+     bool invalidate;        /* Image needs to be redrawn */
+     bool enabled;           /* Display controller is enabled */
++    bool swap_rb;           /* Board quirk: exchange red and blue on output */
+ };
+ 
+ /* Perform byte/halfword/word swap of data according to WINCON */
+@@ -873,12 +874,18 @@ static int put_to_qemufb_pixel32(const rgba p, uint8_t *d)
+ }
+ 
+ /* Routine to copy a line from internal frame buffer to QEMU display */
+-static void fimd_copy_line_toqemu(int width, uint8_t *src, uint8_t *dst)
++static void fimd_copy_line_toqemu(int width, uint8_t *src, uint8_t *dst,
++                                  bool swap_rb)
+ {
+     rgba p;
+ 
+     do {
+         src += get_pixel_ifb(src, &p);
++        if (swap_rb) {
++            uint32_t r = p.r;
++            p.r = p.b;
++            p.b = r;
++        }
+         dst += put_to_qemufb_pixel32(p, dst);
+     } while (--width);
+ }
+@@ -1308,7 +1315,7 @@ static bool exynos4210_fimd_update(void *opaque)
+         d = surface_data(surface);
+         for (line = first_line; line <= last_line; line++) {
+             fimd_copy_line_toqemu(global_width, s->ifb + global_width * line *
+-                    RGBA_SIZE, d + global_width * line * bpp);
++                    RGBA_SIZE, d + global_width * line * bpp, s->swap_rb);
+         }
+         qemu_console_update_full(s->console);
+     }
+@@ -1907,6 +1914,12 @@ static const GraphicHwOps exynos4210_fimd_ops = {
+ static const Property exynos4210_fimd_properties[] = {
+     DEFINE_PROP_LINK("framebuffer-memory", Exynos4210fimdState, fbmem,
+                      TYPE_MEMORY_REGION, MemoryRegion *),
++    /*
++     * Exchange red and blue when presenting the image.  For guests whose
++     * graphics stack fills a framebuffer the kernel set up as ARGB8888 with
++     * RGBA-ordered pixels (Android's generic gralloc.default).
++     */
++    DEFINE_PROP_BOOL("swap-red-blue", Exynos4210fimdState, swap_rb, false),
+ };
+ 
+ static void exynos4210_fimd_init(Object *obj)

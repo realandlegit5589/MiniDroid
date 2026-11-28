@@ -23,3 +23,7 @@ fi
 if ! grep -q "R1b busy period" "$QEMU_DIR/hw/sd/sdhci.c"; then
     patch -d "$QEMU_DIR" -p1 < "$ROOT/exynos4412/qemu-11.1.3-s3c-sdhci-busy.patch"
 fi
+
+if ! grep -q "swap-red-blue" "$QEMU_DIR/hw/display/exynos4210_fimd.c"; then
+    patch -d "$QEMU_DIR" -p1 < "$ROOT/exynos4412/qemu-11.1.3-fimd-swap-red-blue.patch"
+fi
