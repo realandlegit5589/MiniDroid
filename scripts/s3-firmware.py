@@ -255,6 +255,23 @@ service minidroid-netd /system/bin/minidroid-netd /dev/ttyUSB0
 """
 
 
+# Services that drive hardware with no emulated counterpart.  cbd keeps
+# power-cycling the HSIC link to boot the XMM6262 modem, which resets the
+# EHCI PHY and re-enumerates every USB device (touch, network, audio).
+DISABLE_SERVICES = ("cpboot-daemon", "gpsd")
+
+
+def disable_services(rc_text, report):
+    out = []
+    for line in rc_text.splitlines():
+        out.append(line)
+        w = line.split()
+        if len(w) >= 2 and w[0] == "service" and w[1] in DISABLE_SERVICES:
+            out.append("    disabled    # MiniDroid: no such hardware in the emulator")
+            log(report, f"Ramdisk: disabled service {w[1]}")
+    return "\n".join(out) + "\n"
+
+
 def patch_ramdisk(path, report):
     """Add /init.minidroid.rc to the stock ramdisk and import it."""
     data = gzip.decompress(open(path, "rb").read())
@@ -267,6 +284,8 @@ def patch_ramdisk(path, report):
     for name, fields, body in entries:
         if name == "init.rc":
             body = b"import /init.minidroid.rc\n" + body
+        if name.endswith(".rc"):
+            body = disable_services(body.decode("latin1"), report).encode("latin1")
         patched.append((name, fields, body))
     tmpl = next(e[1] for e in entries if e[0] == "init.rc")
     rc_fields = list(tmpl)
@@ -391,7 +410,8 @@ def apply_fixes(system_raw, workdir, report):
                 or line.startswith("Allocated inode") or "unlink_file_by_name" in line):
             continue
         if "File not found by ext2_lookup" in line:
-            log(report, f"  not in this firmware: {line.split(':')[0]}")
+            if not line.startswith("rm:"):      # removing a not-yet-present overlay file
+                log(report, f"  not in this firmware: {line.split(':')[0]}")
             continue
         log(report, f"  debugfs: {line}")
     if res.returncode:
@@ -488,8 +508,19 @@ def cmd_prepare(args):
         raise SystemExit("--emmc-size must be a power of two (QEMU SD card rule)")
 
     nsect = emmc_size // SECTOR
+    # Convert sparse images first so partitions can grow to fit them
+    raw_imgs = {}
+    for name, mib, _fs, img in I9300_LAYOUT:
+        if img and have(img):
+            raw_imgs[name] = raw_image(have(img), work)
+
     parts, lba = [], FIRST_LBA
     for name, mib, _fs, _img in I9300_LAYOUT:
+        if name in raw_imgs and mib:
+            need_mib = -(-os.path.getsize(raw_imgs[name]) // MiB)
+            if need_mib > mib:
+                log(report, f"{name}: growing partition {mib} -> {need_mib} MiB to fit image")
+                mib = need_mib
         sectors = mib * MiB // SECTOR if mib else (nsect - 34 - lba)
         parts.append((name, lba, lba + sectors - 1))
         lba += sectors
@@ -502,9 +533,9 @@ def cmd_prepare(args):
         write_gpt(disk, emmc_size, parts)
         for (name, mib, fs, img), (_n, first, last) in zip(I9300_LAYOUT, parts):
             limit = (last - first + 1) * SECTOR
-            src = have(img) if img else None
+            src = raw_imgs.get(name)
             if src:
-                raw = raw_image(src, work)
+                raw = src
                 if name == "SYSTEM" and not args.no_fixes:
                     apply_fixes(raw, work, report)
                 copy_into(disk, first * SECTOR, raw, limit)

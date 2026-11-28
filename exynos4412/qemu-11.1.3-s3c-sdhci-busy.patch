@@ -1,0 +1,18 @@
+diff --git a/hw/sd/sdhci.c b/hw/sd/sdhci.c
+index a612e5c..5f6d702 100644
+--- a/hw/sd/sdhci.c
++++ b/hw/sd/sdhci.c
+@@ -1997,6 +1997,13 @@ static void sdhci_s3c_init(Object *obj)
+     SDHCIState *s = SYSBUS_SDHCI(obj);
+ 
+     s->io_ops = &sdhci_s3c_mmio_ops;
++    /*
++     * Samsung's controller does not raise transfer-complete at the end of
++     * an R1b busy period (Linux sdhci-s3c sets SDHCI_QUIRK_NO_BUSY_IRQ and
++     * completes busy commands on the response); signalling it anyway shows
++     * up as a stream of "Got data interrupt ... no data operation" errors.
++     */
++    s->quirks = SDHCI_QUIRK_NO_BUSY_IRQ;
+ }
+ 
+ static const TypeInfo sdhci_types[] = {

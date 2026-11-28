@@ -480,6 +480,8 @@ struct E4412RegfileState {
     uint32_t size;
     char *name;
     uint32_t *regs;
+    uint32_t init_off;          /* optional single preset register */
+    uint32_t init_val;
 };
 
 static uint64_t regfile_read(void *opaque, hwaddr off, unsigned size)
@@ -513,6 +515,9 @@ static void regfile_realize(DeviceState *dev, Error **errp)
         return;
     }
     s->regs = g_new0(uint32_t, s->size / 4);
+    if (s->init_off && s->init_off < s->size) {
+        s->regs[s->init_off >> 2] = s->init_val;
+    }
     memory_region_init_io(&s->iomem, OBJECT(dev), &regfile_ops, s,
                           s->name ? s->name : "exynos4412.regfile", s->size);
     sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->iomem);
@@ -521,6 +526,8 @@ static void regfile_realize(DeviceState *dev, Error **errp)
 static const Property regfile_props[] = {
     DEFINE_PROP_UINT32("size", E4412RegfileState, size, 0x1000),
     DEFINE_PROP_STRING("name", E4412RegfileState, name),
+    DEFINE_PROP_UINT32("init-offset", E4412RegfileState, init_off, 0),
+    DEFINE_PROP_UINT32("init-value", E4412RegfileState, init_val, 0),
 };
 
 static void regfile_class_init(ObjectClass *klass, const void *data)
@@ -1306,9 +1313,66 @@ static void adc_class_init(ObjectClass *klass, const void *data)
     device_class_set_legacy_reset(DEVICE_CLASS(klass), adc_reset);
 }
 
+/* ------------------------------------------------------------------------
+ * HDMI PHY private I2C controller (0x138E0000)
+ *
+ * The tvout driver (hw_if/hdmi.c) busy-waits on I2CCON.PEND and
+ * I2CSTAT.START with no timeout.  No HDMI PHY is emulated: every transfer
+ * step completes immediately (PEND set, bus never busy).
+ * ---------------------------------------------------------------------- */
+
+OBJECT_DECLARE_SIMPLE_TYPE(E4412HdmiPhyI2cState, EXYNOS4412_HDMIPHY_I2C)
+
+struct E4412HdmiPhyI2cState {
+    SysBusDevice parent_obj;
+    MemoryRegion iomem;
+    uint8_t regs[0x20];
+};
+
+static uint64_t hdmiphy_i2c_read(void *opaque, hwaddr off, unsigned size)
+{
+    E4412HdmiPhyI2cState *s = opaque;
+
+    switch (off) {
+    case 0x00: return s->regs[0] | 0x10;        /* I2CCON: PEND */
+    case 0x04: return s->regs[4] & ~0x20;       /* I2CSTAT: not busy */
+    default:   return off < sizeof(s->regs) ? s->regs[off] : 0;
+    }
+}
+
+static void hdmiphy_i2c_write(void *opaque, hwaddr off, uint64_t val,
+                              unsigned size)
+{
+    E4412HdmiPhyI2cState *s = opaque;
+    if (off < sizeof(s->regs)) {
+        s->regs[off] = val;
+    }
+}
+
+static const MemoryRegionOps hdmiphy_i2c_ops = {
+    .read = hdmiphy_i2c_read,
+    .write = hdmiphy_i2c_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 1, .max_access_size = 4 },
+};
+
+static void hdmiphy_i2c_init(Object *obj)
+{
+    E4412HdmiPhyI2cState *s = EXYNOS4412_HDMIPHY_I2C(obj);
+    memory_region_init_io(&s->iomem, obj, &hdmiphy_i2c_ops, s,
+                          "exynos4412.hdmiphy-i2c", 0x100);
+    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
+}
+
 /* ---------------------------------------------------------------------- */
 
 static const TypeInfo exynos4412_device_types[] = {
+    {
+        .name = TYPE_EXYNOS4412_HDMIPHY_I2C,
+        .parent = TYPE_SYS_BUS_DEVICE,
+        .instance_size = sizeof(E4412HdmiPhyI2cState),
+        .instance_init = hdmiphy_i2c_init,
+    },
     {
         .name = TYPE_EXYNOS4412_ADC,
         .parent = TYPE_SYS_BUS_DEVICE,

@@ -19,3 +19,7 @@ if ! grep -q "CONFIG_EXYNOS4412_GALAXYS3" "$QEMU_DIR/hw/arm/meson.build"; then
 else
     echo "Exynos4412 already wired in Kconfig/meson.build"
 fi
+
+if ! grep -q "R1b busy period" "$QEMU_DIR/hw/sd/sdhci.c"; then
+    patch -d "$QEMU_DIR" -p1 < "$ROOT/exynos4412/qemu-11.1.3-s3c-sdhci-busy.patch"
+fi

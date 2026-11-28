@@ -16,6 +16,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IMG="$(cd "${1:-$ROOT/images}" && pwd)"
+[ $# -gt 0 ] && shift          # remaining arguments go to QEMU
 QEMU="${QEMU:-}"
 if [ -z "$QEMU" ]; then
     for c in "$ROOT/build-mac/qemu-system-arm" "$ROOT/build-linux/qemu-system-arm" \

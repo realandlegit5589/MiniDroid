@@ -1,9 +1,9 @@
 /*
  * Galaxy S3 (GT-I9300) power-management chips on I2C:
  *
- *   max77686      PMIC (I2C0 @0x09) - regulators read back as written
- *   max77686-rtc  PMIC RTC (I2C0 @0x06) - reports host time
- *   max77693      charger/MUIC MFD (I2C4 @0x66), with its MUIC (@0x25) and
+ *   max77686      PMIC (I2C7 @0x09) - regulators read back as written
+ *   max77686-rtc  PMIC RTC (I2C7 @0x06) - reports host time
+ *   max77693      charger/MUIC MFD (GPIO I2C 17 @0x66), with its MUIC (@0x25) and
  *                 haptic (@0x48) companions: battery present, no cable
  *   max17047      fuel gauge (GPIO bit-bang I2C 14 @0x36): 16-bit registers,
  *                 VCELL 4.1 V, SOC 100 %

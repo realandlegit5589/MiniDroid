@@ -94,14 +94,22 @@ static DeviceState *create_simple(const char *type, hwaddr base)
     return dev;
 }
 
-static void create_regfile(const char *name, hwaddr base, uint32_t size)
+static void create_regfile_init(const char *name, hwaddr base, uint32_t size,
+                               uint32_t init_off, uint32_t init_val)
 {
     DeviceState *dev = qdev_new(TYPE_EXYNOS4412_REGFILE);
     qdev_prop_set_string(dev, "name", name);
     qdev_prop_set_uint32(dev, "size", size);
+    qdev_prop_set_uint32(dev, "init-offset", init_off);
+    qdev_prop_set_uint32(dev, "init-value", init_val);
     sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
     /* Low priority so real devices inside the window win */
     sysbus_mmio_map_overlap(SYS_BUS_DEVICE(dev), 0, base, -10);
+}
+
+static void create_regfile(const char *name, hwaddr base, uint32_t size)
+{
+    create_regfile_init(name, base, size, 0, 0);
 }
 
 static DeviceState *pl330_create(hwaddr base, qemu_irq irq,
@@ -270,8 +278,14 @@ static void exynos4412_realize(DeviceState *socdev, Error **errp)
     /*** GPIO blocks.  The right block (0x11000000) owns GPX0..3 + EINT. ***/
     s->gpio_right = qdev_new(TYPE_EXYNOS4412_GPIO);
     qdev_prop_set_bit(s->gpio_right, "eint", true);
+    /* GPM2(1)=SCL, GPM2(0)=SDA: MAX77693 interface PMIC (i2c-gpio bus 17,
+     * GPIO_IF_PMIC_SCL/SDA in gpio-rev00-m0.h) */
+    qdev_prop_set_uint32(s->gpio_right, "bitbang-bank", 0x2a0);
+    qdev_prop_set_uint32(s->gpio_right, "bitbang-scl", 1);
+    qdev_prop_set_uint32(s->gpio_right, "bitbang-sda", 0);
     busdev = SYS_BUS_DEVICE(s->gpio_right);
     sysbus_realize_and_unref(busdev, &error_fatal);
+    s->i2c_if_pmic = (I2CBus *)qdev_get_child_bus(s->gpio_right, "i2c");
     sysbus_mmio_map(busdev, 0, EXYNOS4412_GPIO_RIGHT_BASE);
     for (int i = 0; i < 16; i++) {
         sysbus_connect_irq(busdev, i, exynos4412_spi(s, E4412_SPI_EINT0 + i));
@@ -389,8 +403,9 @@ static void exynos4412_realize(DeviceState *socdev, Error **errp)
     create_regfile("exynos4412.sysreg", EXYNOS4412_SYSREG_BASE, 0x10000);
     create_regfile("exynos4412.wdt", EXYNOS4412_WDT_BASE, 0x1000);
     create_regfile("exynos4412.mdnie", EXYNOS4412_MDNIE_BASE, 0x10000);
-    create_regfile("exynos4412.dmc0", 0x10600000, 0x10000);
-    create_regfile("exynos4412.dmc1", 0x10610000, 0x10000);
+    /* DREX2 MEMCONTROL: mem_type[11:8] = 5 (LPDDR2), checked by busfreq */
+    create_regfile_init("exynos4412.dmc0", 0x10600000, 0x10000, 0x04, 0x00312540);
+    create_regfile_init("exynos4412.dmc1", 0x10610000, 0x10000, 0x04, 0x00312540);
     create_regfile("exynos4412.ppmu", 0x106A0000, 0x40000);
     create_regfile("exynos4412.sysmmu", 0x11A20000, 0x100000);
     create_regfile("exynos4412.fimc", 0x11800000, 0x40000);
@@ -404,7 +419,7 @@ static void exynos4412_realize(DeviceState *socdev, Error **errp)
     create_regfile("exynos4412.i2s0", 0x03830000, 0x10000);
     create_regfile("exynos4412.spi", 0x13920000, 0x30000);
     create_regfile("exynos4412.c2c", 0x10540000, 0x10000);
-    create_regfile("exynos4412.hsi2c", 0x138E0000, 0x10000);
+    create_simple(TYPE_EXYNOS4412_HDMIPHY_I2C, 0x138E0000);
     create_regfile("exynos4412.ace", 0x10830000, 0x10000);
     create_regfile("exynos4412.fimc-is", 0x12000000, 0x400000);
     create_regfile("exynos4412.coresight", 0x10880000, 0x80000);
