@@ -10,7 +10,8 @@ OUT="$BUILD_ROOT/build"
 DIST="$BUILD_ROOT/out/arm64-v8a"
 
 NDK="${ANDROID_NDK_HOME:-$HOME/Library/Android/sdk/ndk/27.1.12297006}"
-TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/darwin-x86_64"
+HOST_TAG="$(uname -s | tr '[:upper:]' '[:lower:]')-x86_64"     # darwin-x86_64 or linux-x86_64
+TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/$HOST_TAG"
 API=28
 
 export PATH="$BUILD_ROOT/bin:/opt/homebrew/bin:$TOOLCHAIN/bin:$PATH"
@@ -20,7 +21,7 @@ AR="$TOOLCHAIN/bin/llvm-ar"
 STRIP="$TOOLCHAIN/bin/llvm-strip"
 READELF="$TOOLCHAIN/bin/llvm-readelf"
 
-export PKG_CONFIG="/opt/homebrew/bin/pkg-config"
+export PKG_CONFIG="$(PATH="/opt/homebrew/bin:$PATH" command -v pkg-config)"
 export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
 export PKG_CONFIG_PATH=""
 
@@ -40,7 +41,6 @@ CONFIG_PCI_DEVICES=n
 CONFIG_TEST_DEVICES=n
 CONFIG_ARM_VIRT=n
 CONFIG_CUBIEBOARD=n
-CONFIG_EXYNOS4=n
 CONFIG_INTEGRATOR=n
 CONFIG_FSL_IMX31=n
 CONFIG_MUSICPAL=n
@@ -105,7 +105,7 @@ if [ ! -f "$OUT/build.ninja" ]; then
 #!/bin/sh
 export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
 export PKG_CONFIG_PATH=""
-exec /opt/homebrew/bin/pkg-config --static "\$@"
+exec "$PKG_CONFIG" --static "\$@"
 EOF
     chmod +x "$BUILD_ROOT/bin/aarch64-linux-android-pkg-config"
 
@@ -114,7 +114,7 @@ EOF
         PATH="$BUILD_ROOT/bin:$PATH" \
         PKG_CONFIG="$BUILD_ROOT/bin/aarch64-linux-android-pkg-config" \
         "$SRC/configure" \
-            --python=/usr/bin/python3 \
+            --python="$(command -v python3)" \
             --disable-download \
             --cross-prefix="aarch64-linux-android-" \
             --cc="$CC" \

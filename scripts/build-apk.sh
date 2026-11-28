@@ -29,9 +29,12 @@ for f in zImage ramdisk.cpio.gz cmdline emmc.img; do
     fi
 done
 rm -f "$ASSETS"/system.img.z "$ASSETS"/userdata.img.z "$ASSETS"/kernel-qemu "$ASSETS"/ramdisk.img
+# AAPT2 strips a .gz suffix and decompresses the file; .z is kept as is
+rm -f "$ASSETS/ramdisk.cpio.gz"
+cp "$IMG/zImage" "$IMG/cmdline" "$ASSETS/"
+cp "$IMG/ramdisk.cpio.gz" "$ASSETS/ramdisk.cpio.z"
 if [ ! -f "$ASSETS/emmc.img.z" ] || [ "$IMG/emmc.img" -nt "$ASSETS/emmc.img.z" ]; then
-    echo "Packing Galaxy S3 images into APK assets..."
-    cp "$IMG/zImage" "$IMG/ramdisk.cpio.gz" "$IMG/cmdline" "$ASSETS/"
+    echo "Packing the Galaxy S3 eMMC image into APK assets..."
     gzip -6 -c "$IMG/emmc.img" > "$ASSETS/emmc.img.z"
 fi
 

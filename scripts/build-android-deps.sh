@@ -7,7 +7,8 @@ TAR="$DEPS/tarballs"
 WORK="$DEPS/work"
 PREFIX="$DEPS/prefix"
 NDK="${ANDROID_NDK_HOME:-$HOME/Library/Android/sdk/ndk/27.1.12297006}"
-TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/darwin-x86_64"
+HOST_TAG="$(uname -s | tr '[:upper:]' '[:lower:]')-x86_64"     # darwin-x86_64 or linux-x86_64
+TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/$HOST_TAG"
 API=28
 
 export PATH="/opt/homebrew/bin:$TOOLCHAIN/bin:$PATH"
@@ -17,7 +18,7 @@ export AR="$TOOLCHAIN/bin/llvm-ar"
 export RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
 export STRIP="$TOOLCHAIN/bin/llvm-strip"
 export NM="$TOOLCHAIN/bin/llvm-nm"
-export PKG_CONFIG="/opt/homebrew/bin/pkg-config"
+export PKG_CONFIG="$(PATH="/opt/homebrew/bin:$PATH" command -v pkg-config)"
 export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
 export PKG_CONFIG_PATH=""
 

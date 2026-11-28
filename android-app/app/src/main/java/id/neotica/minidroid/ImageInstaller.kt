@@ -11,7 +11,7 @@ import java.util.zip.GZIPInputStream
  * The images are produced from the user's own stock firmware by
  * scripts/s3-firmware.py and packed into the APK by scripts/build-apk.sh:
  *   images/zImage            stock kernel from boot.img
- *   images/ramdisk.cpio.gz   stock ramdisk from boot.img
+ *   images/ramdisk.cpio.z    patched ramdisk (gzip; .z so AAPT2 keeps it as is)
  *   images/cmdline           kernel command line
  *   images/emmc.img.z        gzip of the sparse 16 GiB GPT eMMC image
  *
@@ -25,7 +25,7 @@ object ImageInstaller {
     private const val KEY_SDCARD_MB = "sdcard_size_mb"
 
     // Bump whenever the packed firmware changes (v4 = Galaxy S3 stock 4.1)
-    private const val ROM_VERSION = 4
+    private const val ROM_VERSION = 5
 
     fun imagesDir(context: Context): File = File(context.filesDir, "images").apply { mkdirs() }
     fun keymapsDir(context: Context): File = File(context.filesDir, "keymaps").apply { mkdirs() }
@@ -92,7 +92,8 @@ object ImageInstaller {
         copyAssetIfMissing(context, "$ASSET_DIR/zImage", kernelFile(context)) {
             onProgress("Extracting Galaxy S3 kernel...")
         }
-        copyAssetIfMissing(context, "$ASSET_DIR/ramdisk.cpio.gz", ramdiskFile(context)) {
+        // Packed as .z: AAPT2 strips (and decompresses) a .gz suffix
+        copyAssetIfMissing(context, "$ASSET_DIR/ramdisk.cpio.z", ramdiskFile(context)) {
             onProgress("Extracting ramdisk...")
         }
         copyAssetIfMissing(context, "$ASSET_DIR/cmdline", cmdlineFile(context)) {}
