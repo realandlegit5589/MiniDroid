@@ -249,6 +249,16 @@ on post-fs-data
     setprop net.dns2 8.8.8.8
     setprop service.adb.tcp.port 5555
 
+on property:sys.boot_completed=1
+    # Shell on the emulated UART console (ttySAC2), independent of adbd
+    start console
+
+on boot
+    # FIMG2D (2D blitter) is not emulated: blits would time out and nothing
+    # reaches the screen.  Without access, Samsung's Skia/gralloc paths fall
+    # back to software drawing.
+    chmod 0000 /dev/fimg2d
+
 service minidroid-netd /system/bin/minidroid-netd /dev/ttyUSB0
     class main
     user root
@@ -264,11 +274,16 @@ DISABLE_SERVICES = ("cpboot-daemon", "gpsd")
 def disable_services(rc_text, report):
     out = []
     for line in rc_text.splitlines():
-        out.append(line)
         w = line.split()
         if len(w) >= 2 and w[0] == "service" and w[1] in DISABLE_SERVICES:
+            # "disabled" alone still allows an explicit "start <name>"
+            # (cbd is started that way), so also neuter the command.
+            out.append(f"service {w[1]} /system/bin/sleep 2147483647")
             out.append("    disabled    # MiniDroid: no such hardware in the emulator")
+            out.append(f"    # was: {' '.join(w[2:])}")
             log(report, f"Ramdisk: disabled service {w[1]}")
+            continue
+        out.append(line)
     return "\n".join(out) + "\n"
 
 
@@ -494,7 +509,11 @@ def cmd_prepare(args):
     if not args.no_fixes:
         patch_ramdisk(os.path.join(out, "ramdisk.cpio.gz"), report)
 
-    cmdline = ("console=ttySAC2,115200 loglevel=7 androidboot.console=ttySAC2 "
+    # qemu=1 qemu.gles=0 become ro.kernel.qemu / ro.kernel.qemu.gles: Android
+    # 4.1's GLES20Canvas.isAvailable() then reports no hwui, so apps draw in
+    # software instead of crashing with "eglConfig not initialized".
+    cmdline = ("console=ttySAC2,115200 loglevel=4 androidboot.console=ttySAC2 "
+               "qemu=1 qemu.gles=0 "
                "lcdtype=8 vmalloc=144m consoleblank=0 "
                "androidboot.serialno=MINIDROIDS3 androidboot.bootloader=I9300MINIDROID "
                "androidboot.emmc_checksum=3 androidboot.odin_download=1 "

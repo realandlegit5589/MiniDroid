@@ -20,9 +20,10 @@ disable /lib/hw/hwcomposer.exynos4.so /lib/hw/hwcomposer.smdk4x12.so
 # The vendor gralloc allocates through UMP/Mali; without it the HAL loader
 # falls back to gralloc.default.so (framebuffer + ashmem, software only).
 disable /lib/hw/gralloc.smdk4x12.so /lib/hw/gralloc.exynos4.so
-# hwui (GLES2) is unavailable with the software renderer.
+# hwui (GLES2) is unavailable with the software renderer; it is switched
+# off through the kernel command line (qemu=1 qemu.gles=0, see
+# s3-firmware.py) which Android 4.1's GLES20Canvas.isAvailable() honours.
 prop    debug.hwui.render_dirty_regions=false
-prop    ro.config.disable_hw_accel=true
 prop    debug.egl.hw=0
 prop    debug.sf.hw=0
 

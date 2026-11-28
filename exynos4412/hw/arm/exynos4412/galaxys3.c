@@ -26,6 +26,8 @@
 #include "qemu/units.h"
 #include "qemu/error-report.h"
 #include "qapi/error.h"
+#include "qapi/visitor.h"
+#include "system/reset.h"
 #include "hw/arm/boot.h"
 #include "hw/arm/machines-qom.h"
 #include "hw/core/boards.h"
@@ -52,7 +54,46 @@ struct GalaxyS3MachineState {
     MachineState parent_obj;
     Exynos4412State soc;
     QemuInputHandlerState *keys;
+    uint32_t board_rev;
 };
+
+#define GALAXYS3_ATAG_OFFSET    0x100       /* arm/boot.c KERNEL_ARGS_ADDR */
+#define ATAG_NONE               0x00000000
+#define ATAG_REVISION           0x54410007
+
+/*
+ * QEMU passes no ATAG_REVISION, so the kernel would see system_rev 0 (an
+ * early M0 prototype): wrong button table (GPIO keys without interrupts),
+ * legacy GPIO/sleep tables, etc.  Append the revision after QEMU has
+ * written the boot tags (this handler is registered after arm_load_kernel).
+ */
+static void galaxys3_atag_reset(void *opaque)
+{
+    GalaxyS3MachineState *gms = opaque;
+    hwaddr p = EXYNOS4412_DRAM_BASE + GALAXYS3_ATAG_OFFSET;
+    uint32_t hdr[2];
+
+    for (int i = 0; i < 64; i++) {
+        address_space_read(&address_space_memory, p, MEMTXATTRS_UNSPECIFIED,
+                           hdr, sizeof(hdr));
+        hdr[0] = le32_to_cpu(hdr[0]);
+        hdr[1] = le32_to_cpu(hdr[1]);
+        if (hdr[1] == ATAG_NONE || hdr[0] == 0) {
+            uint32_t tags[5] = {
+                cpu_to_le32(3), cpu_to_le32(ATAG_REVISION),
+                cpu_to_le32(gms->board_rev),
+                0, cpu_to_le32(ATAG_NONE),
+            };
+            address_space_write(&address_space_memory, p,
+                                MEMTXATTRS_UNSPECIFIED, tags, sizeof(tags));
+            return;
+        }
+        if (hdr[1] == ATAG_REVISION) {
+            return;
+        }
+        p += hdr[0] * 4;
+    }
+}
 
 static struct arm_boot_info galaxys3_binfo;
 
@@ -153,12 +194,32 @@ static void galaxys3_init(MachineState *machine)
     galaxys3_binfo.write_secondary_boot = galaxys3_write_secondary;
     galaxys3_binfo.secondary_cpu_reset_hook = galaxys3_reset_secondary;
     arm_load_kernel(gms->soc.cpu[0], machine, &galaxys3_binfo);
+    if (!galaxys3_binfo.dtb_filename) {
+        qemu_register_reset(galaxys3_atag_reset, gms);
+    }
 }
 
 static const char * const valid_cpu_types[] = {
     ARM_CPU_TYPE_NAME("cortex-a9"),
     NULL
 };
+
+static void galaxys3_get_rev(Object *obj, Visitor *v, const char *name,
+                             void *opaque, Error **errp)
+{
+    visit_type_uint32(v, name, &GALAXYS3_MACHINE(obj)->board_rev, errp);
+}
+
+static void galaxys3_set_rev(Object *obj, Visitor *v, const char *name,
+                             void *opaque, Error **errp)
+{
+    visit_type_uint32(v, name, &GALAXYS3_MACHINE(obj)->board_rev, errp);
+}
+
+static void galaxys3_instance_init(Object *obj)
+{
+    GALAXYS3_MACHINE(obj)->board_rev = 12;     /* retail GT-I9300 */
+}
 
 static void galaxys3_class_init(ObjectClass *oc, const void *data)
 {
@@ -172,6 +233,10 @@ static void galaxys3_class_init(ObjectClass *oc, const void *data)
     mc->default_cpus = EXYNOS4412_NCPUS;
     mc->default_ram_size = 1 * GiB;
     mc->default_ram_id = "galaxys3.dram";
+    object_class_property_add(oc, "board-rev", "uint32", galaxys3_get_rev,
+                              galaxys3_set_rev, NULL, NULL);
+    object_class_property_set_description(oc, "board-rev",
+        "Board revision passed as ATAG_REVISION (kernel system_rev)");
     mc->ignore_memory_transaction_failures = true;
     mc->block_default_type = IF_SD;
 }
@@ -180,6 +245,7 @@ static const TypeInfo galaxys3_type = {
     .name = TYPE_GALAXYS3_MACHINE,
     .parent = TYPE_MACHINE,
     .instance_size = sizeof(GalaxyS3MachineState),
+    .instance_init = galaxys3_instance_init,
     .class_init = galaxys3_class_init,
     .interfaces = arm_machine_interfaces,
 };
