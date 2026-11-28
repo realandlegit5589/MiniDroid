@@ -2,17 +2,30 @@ package id.neotica.minidroid
 
 import android.content.Context
 import java.io.File
-import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.util.zip.GZIPInputStream
 
+/**
+ * Galaxy S3 (GT-I9300) firmware images for the QEMU `-M galaxys3` board.
+ *
+ * The images are produced from the user's own stock firmware by
+ * scripts/s3-firmware.py and packed into the APK by scripts/build-apk.sh:
+ *   images/zImage            stock kernel from boot.img
+ *   images/ramdisk.cpio.gz   stock ramdisk from boot.img
+ *   images/cmdline           kernel command line
+ *   images/emmc.img.z        gzip of the sparse 16 GiB GPT eMMC image
+ *
+ * emmc.img is expanded as a *sparse* file (runs of zeroes are skipped with
+ * seek), so it only occupies the space of the real partition contents.
+ */
 object ImageInstaller {
     private const val ASSET_DIR = "images"
     private const val KEYMAP_DIR = "keymaps"
     private const val PREFS = "minidroid_prefs"
     private const val KEY_SDCARD_MB = "sdcard_size_mb"
 
-    // Bump whenever system.img.z changes (v3 = Android 1.6 with HoloMarket v1.5.3 + Home screen shortcut)
-    private const val ROM_VERSION = 3
+    // Bump whenever the packed firmware changes (v4 = Galaxy S3 stock 4.1)
+    private const val ROM_VERSION = 4
 
     fun imagesDir(context: Context): File = File(context.filesDir, "images").apply { mkdirs() }
     fun keymapsDir(context: Context): File = File(context.filesDir, "keymaps").apply { mkdirs() }
@@ -46,63 +59,57 @@ object ImageInstaller {
         return File(base, "Shared").apply { mkdirs() }
     }
 
-    fun kernelFile(context: Context) = File(imagesDir(context), "kernel-qemu")
-    fun ramdiskFile(context: Context) = File(imagesDir(context), "ramdisk.img")
-    fun systemFile(context: Context) = File(imagesDir(context), "system.img")
-    fun userdataFile(context: Context) = File(imagesDir(context), "userdata.img")
-    fun cacheFile(context: Context) = File(imagesDir(context), "cache.img")
+    fun kernelFile(context: Context) = File(imagesDir(context), "zImage")
+    fun ramdiskFile(context: Context) = File(imagesDir(context), "ramdisk.cpio.gz")
+    fun cmdlineFile(context: Context) = File(imagesDir(context), "cmdline")
+    fun emmcFile(context: Context) = File(imagesDir(context), "emmc.img")
     fun sdcardFile(context: Context) = File(imagesDir(context), "sdcard.img")
     fun enUsKeymapFile(context: Context) = File(keymapsDir(context), "en-us")
     fun bootLogFile(context: Context) = File(context.filesDir, "boot.log")
 
+    fun kernelCmdline(context: Context): String {
+        val f = cmdlineFile(context)
+        return if (f.exists()) f.readText().trim() else "console=ttySAC2,115200 lcdtype=8 vmalloc=144m"
+    }
+
     fun ensureImagesExtracted(context: Context, onProgress: (String) -> Unit) {
-        val dir = imagesDir(context)
-        dir.mkdirs()
+        imagesDir(context)
         keymapsDir(context)
 
-        copyAssetIfMissing(context, "$KEYMAP_DIR/en-us", enUsKeymapFile(context)) {
-            onProgress("Extracting QEMU keymap...")
-        }
-        copyAssetIfMissing(context, "$ASSET_DIR/kernel-qemu", kernelFile(context)) {
-            onProgress("Extracting Linux 2.6.29 kernel...")
-        }
-        copyAssetIfMissing(context, "$ASSET_DIR/ramdisk.img", ramdiskFile(context)) {
-            onProgress("Extracting ramdisk...")
-        }
         val storedRomVersion = try {
             romVersionFile(context).takeIf { it.exists() }?.readText()?.trim()?.toIntOrNull() ?: 0
         } catch (_: Exception) {
             0
         }
-        val sysFile = systemFile(context)
-        if (storedRomVersion < ROM_VERSION && sysFile.exists()) {
-            sysFile.delete()
-        }
-        gunzipAssetIfMissing(context, "$ASSET_DIR/system.img.z", sysFile) {
-            onProgress("Extracting Android 1.6 system image (with HoloMarket)...")
-        }
         if (storedRomVersion < ROM_VERSION) {
-            try {
-                romVersionFile(context).writeText(ROM_VERSION.toString())
-            } catch (_: Exception) {
-            }
+            // Older Android 1.6 images or a different firmware: start clean
+            imagesDir(context).listFiles()?.forEach { if (it.name != "sdcard.img") it.delete() }
         }
-        gunzipAssetIfMissing(context, "$ASSET_DIR/userdata.img.z", userdataFile(context)) {
-            onProgress("Initializing 512 MB internal storage...")
+
+        copyAssetIfMissing(context, "$KEYMAP_DIR/en-us", enUsKeymapFile(context)) {
+            onProgress("Extracting QEMU keymap...")
         }
-        val sd = sdcardFile(context)
-        if (!sd.exists() || sd.length() == 0L) {
-            val sizeMb = getConfiguredSdCardMb(context)
-            onProgress("Creating ${sizeMb} MB virtual SD card...")
-            Fat32Formatter.createFat32Image(sd, sizeMb)
+        copyAssetIfMissing(context, "$ASSET_DIR/zImage", kernelFile(context)) {
+            onProgress("Extracting Galaxy S3 kernel...")
+        }
+        copyAssetIfMissing(context, "$ASSET_DIR/ramdisk.cpio.gz", ramdiskFile(context)) {
+            onProgress("Extracting ramdisk...")
+        }
+        copyAssetIfMissing(context, "$ASSET_DIR/cmdline", cmdlineFile(context)) {}
+        sparseGunzipAssetIfMissing(context, "$ASSET_DIR/emmc.img.z", emmcFile(context)) {
+            onProgress("Expanding 16 GB eMMC (stock firmware partitions)...")
+        }
+        try {
+            romVersionFile(context).writeText(ROM_VERSION.toString())
+        } catch (_: Exception) {
         }
         defaultSharedDir(context)
     }
 
+    /** Factory reset: re-expand the pristine eMMC image (wipes /data). */
     fun resetUserdata(context: Context) {
-        userdataFile(context).delete()
-        cacheFile(context).delete()
-        gunzipAssetIfMissing(context, "$ASSET_DIR/userdata.img.z", userdataFile(context)) {}
+        emmcFile(context).delete()
+        sparseGunzipAssetIfMissing(context, "$ASSET_DIR/emmc.img.z", emmcFile(context)) {}
     }
 
     private fun copyAssetIfMissing(
@@ -115,9 +122,7 @@ object ImageInstaller {
         onStart()
         val tmp = File(target.parentFile, "${target.name}.tmp")
         context.assets.open(assetPath).use { input ->
-            FileOutputStream(tmp).use { output ->
-                input.copyTo(output, bufferSize = 64 * 1024)
-            }
+            tmp.outputStream().use { output -> input.copyTo(output, bufferSize = 64 * 1024) }
         }
         if (!tmp.renameTo(target)) {
             tmp.copyTo(target, overwrite = true)
@@ -125,7 +130,7 @@ object ImageInstaller {
         }
     }
 
-    private fun gunzipAssetIfMissing(
+    private fun sparseGunzipAssetIfMissing(
         context: Context,
         assetPath: String,
         target: File,
@@ -134,14 +139,39 @@ object ImageInstaller {
         if (target.exists() && target.length() > 0) return
         onStart()
         val tmp = File(target.parentFile, "${target.name}.tmp")
-        GZIPInputStream(context.assets.open(assetPath), 64 * 1024).use { input ->
-            FileOutputStream(tmp).use { output ->
-                input.copyTo(output, bufferSize = 64 * 1024)
+        tmp.delete()
+        val block = ByteArray(64 * 1024)
+        GZIPInputStream(context.assets.open(assetPath), 256 * 1024).use { input ->
+            RandomAccessFile(tmp, "rw").use { out ->
+                var pos = 0L
+                while (true) {
+                    var n = 0
+                    while (n < block.size) {
+                        val r = input.read(block, n, block.size - n)
+                        if (r < 0) break
+                        n += r
+                    }
+                    if (n == 0) break
+                    if (isZero(block, n)) {
+                        pos += n            // leave a hole
+                    } else {
+                        out.seek(pos)
+                        out.write(block, 0, n)
+                        pos += n
+                    }
+                    if (n < block.size) break
+                }
+                out.setLength(pos)
             }
         }
         if (!tmp.renameTo(target)) {
             tmp.copyTo(target, overwrite = true)
             tmp.delete()
         }
+    }
+
+    private fun isZero(buf: ByteArray, len: Int): Boolean {
+        for (i in 0 until len) if (buf[i].toInt() != 0) return false
+        return true
     }
 }

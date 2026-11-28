@@ -1,0 +1,35 @@
+diff --git a/hw/arm/Kconfig b/hw/arm/Kconfig
+index 6f5b2ad..e19f95a 100644
+--- a/hw/arm/Kconfig
++++ b/hw/arm/Kconfig
+@@ -65,6 +65,13 @@ config EXYNOS4
+     select USB_EHCI_SYSBUS
+     select OR_IRQ
+ 
++config EXYNOS4412_GALAXYS3
++    bool
++    default y
++    depends on TCG && ARM
++    select EXYNOS4
++    select USB_HID
++
+ config INTEGRATOR
+     bool
+     default y
+diff --git a/hw/arm/meson.build b/hw/arm/meson.build
+index 4233a80..0db53ac 100644
+--- a/hw/arm/meson.build
++++ b/hw/arm/meson.build
+@@ -101,6 +101,12 @@ arm_common_ss.add(when: 'CONFIG_XEN', if_true: files(
+ arm_common_ss.add(when: 'CONFIG_ARM_SMMUV3', if_true: files('smmu-common.c'))
+ arm_common_ss.add(when: 'CONFIG_COLLIE', if_true: files('collie.c'))
+ arm_common_ss.add(when: 'CONFIG_EXYNOS4', if_true: files('exynos4_boards.c'))
++arm_common_ss.add(when: 'CONFIG_EXYNOS4412_GALAXYS3', if_true: files(
++  'exynos4412/exynos4412.c',
++  'exynos4412/exynos4412_devices.c',
++  'exynos4412/galaxys3.c',
++  'exynos4412/usb_touchscreen.c',
++))
+ arm_common_ss.add(when: 'CONFIG_MAX78000FTHR', if_true: files('max78000fthr.c'))
+ arm_common_ss.add(when: 'CONFIG_NETDUINO2', if_true: files('netduino2.c'))
+ arm_common_ss.add(when: 'CONFIG_RASPI', if_true: files('bcm2835_peripherals.c'))

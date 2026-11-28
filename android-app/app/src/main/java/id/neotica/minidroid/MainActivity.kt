@@ -72,7 +72,7 @@ class MainActivity : AppCompatActivity() {
 
         val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         titleCol.addView(TextView(this).apply {
-            text = "MiniDroid 1.6"
+            text = "MiniDroid S3"
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#9CCC65"))
@@ -113,7 +113,7 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(makeTopButton("⋮", "#2B313B") { showPowerMenu() })
         root.addView(topBar)
 
-        // Center Android 1.6 live screen
+        // Center Galaxy S3 live screen
         emulatorView = EmulatorView(this)
         root.addView(
             emulatorView,
@@ -199,7 +199,7 @@ class MainActivity : AppCompatActivity() {
         val client = VncClient(
             onConnected = { w, h ->
                 runOnUiThread {
-                    statusText.text = "Android 1.6 (${w}×${h}) • Tap Menu to unlock"
+                    statusText.text = "Galaxy S3 (${w}×${h}) • Tap Menu to unlock"
                 }
             },
             onFrame = { pixels, w, h ->
@@ -237,7 +237,7 @@ class MainActivity : AppCompatActivity() {
                 if (EmulatorService.isRunning && adb.isReady()) {
                     runOnUiThread {
                         if (statusText.text.contains("Waiting") || statusText.text.contains("Booting")) {
-                            statusText.text = "Android 1.6 • ADB Ready"
+                            statusText.text = "Galaxy S3 • ADB Ready"
                         }
                     }
                 }
@@ -316,13 +316,13 @@ class MainActivity : AppCompatActivity() {
             "Guest Volume Up",
             "Guest Volume Down",
             "Camera Shutter Button",
-            "Reboot Android 1.6",
+            "Reboot Galaxy S3",
             "View Boot / QEMU Logs",
             "Factory Reset Userdata",
             "Shut Down Emulator"
         )
         AlertDialog.Builder(this)
-            .setTitle("MiniDroid 1.6 Controls")
+            .setTitle("MiniDroid Galaxy S3 Controls")
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> setFullscreen(!isFullscreen)
@@ -374,7 +374,7 @@ class MainActivity : AppCompatActivity() {
                 AlertDialog.Builder(this)
                     .setTitle("Resize SD Card to $chosenLabel?")
                     .setMessage(
-                        "Creates a fresh $chosenLabel FAT32 virtual SD card and reboots Android 1.6.\n\n" +
+                        "Creates a fresh $chosenLabel FAT32 virtual SD card and reboots Galaxy S3.\n\n" +
                             "Internal storage (/data, 512 MB), installed apps, and your Host Shared Folder are kept. " +
                             "Existing files stored inside /sdcard will be wiped."
                     )
@@ -405,8 +405,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun confirmFactoryReset() {
         AlertDialog.Builder(this)
-            .setTitle("Factory Reset Android 1.6?")
-            .setMessage("This wipes installed apps and data inside Android 1.6 (your Host Shared Folder and SD card are kept).")
+            .setTitle("Factory Reset Galaxy S3?")
+            .setMessage("This wipes installed apps and data inside Galaxy S3 (your Host Shared Folder and SD card are kept).")
             .setPositiveButton("Reset") { _, _ ->
                 disconnectVnc()
                 EmulatorService.stopVm(this)
@@ -513,7 +513,7 @@ class MainActivity : AppCompatActivity() {
         )
 
         AlertDialog.Builder(this)
-            .setTitle("Logcat — Android 1.6")
+            .setTitle("Logcat — Galaxy S3")
             .setView(container)
             .setNeutralButton("Copy") { _, _ ->
                 copyToClipboard("MiniDroid Logcat", lastOutput.ifEmpty { tv.text.toString() })

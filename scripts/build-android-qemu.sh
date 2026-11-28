@@ -30,10 +30,10 @@ mkdir -p "$BUILD_ROOT" "$DIST"
 if [ ! -d "$SRC" ]; then
     echo "=== Extracting QEMU 11.1.3 for Android build ==="
     tar -xf "$ROOT/qemu-11.1.3.tar.xz" -C "$BUILD_ROOT"
-    "$ROOT/scripts/apply-goldfish.sh" "$SRC"
-    patch -d "$SRC" -p1 < "$ROOT/goldfish/qemu-11.1.3-android-ndk.patch"
+    "$ROOT/scripts/apply-exynos4412.sh" "$SRC"
+    patch -d "$SRC" -p1 < "$ROOT/exynos4412/qemu-11.1.3-android-ndk.patch"
 
-    # Keep ONLY Android Goldfish board in arm-softmmu for minimal APK size
+    # Keep ONLY the Galaxy S3 (Exynos4412) board in arm-softmmu for minimal APK size
     cat > "$SRC/configs/devices/arm-softmmu/default.mak" << 'EOF'
 CONFIG_I2C_DEVICES=n
 CONFIG_PCI_DEVICES=n
@@ -80,11 +80,11 @@ CONFIG_XLNX_ZYNQMP_ARM=n
 CONFIG_XLNX_VERSAL=n
 CONFIG_SBSA_REF=n
 CONFIG_ARM_GICV5=y
-CONFIG_ANDROID_GOLDFISH=y
+CONFIG_EXYNOS4412_GALAXYS3=y
 EOF
 else
-    # Always refresh Goldfish sources in case we edited them
-    cp "$ROOT"/goldfish/hw/arm/goldfish/* "$SRC/hw/arm/goldfish/"
+    # Always refresh Exynos4412 sources in case we edited them
+    cp "$ROOT"/exynos4412/hw/arm/exynos4412/* "$SRC/hw/arm/exynos4412/"
 fi
 
 # 2. Configure QEMU for Android aarch64

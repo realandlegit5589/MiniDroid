@@ -20,11 +20,19 @@ if [ ! -f "$KEYMAPS/en-us" ] && [ -f "$ROOT/qemu-11.1.3/pc-bios/keymaps/en-us" ]
     cp "$ROOT/qemu-11.1.3/pc-bios/keymaps/en-us" "$KEYMAPS/en-us"
 fi
 
-if [ ! -f "$ASSETS/system.img.z" ]; then
-    echo "Packing Android 1.6 images into APK assets..."
-    cp "$IMG/kernel-qemu" "$IMG/ramdisk.img" "$ASSETS/"
-    gzip -6 -c "$IMG/system.img" > "$ASSETS/system.img.z"
-    gzip -6 -c "$IMG/userdata.img" > "$ASSETS/userdata.img.z"
+# Stock Galaxy S3 firmware converted by scripts/s3-firmware.py.  These are
+# images of YOUR firmware: keep the resulting APK for personal use.
+for f in zImage ramdisk.cpio.gz cmdline emmc.img; do
+    if [ ! -f "$IMG/$f" ]; then
+        echo "Missing $IMG/$f: run scripts/s3-firmware.py prepare <I9300 .tar.md5> first"
+        exit 1
+    fi
+done
+rm -f "$ASSETS"/system.img.z "$ASSETS"/userdata.img.z "$ASSETS"/kernel-qemu "$ASSETS"/ramdisk.img
+if [ ! -f "$ASSETS/emmc.img.z" ] || [ "$IMG/emmc.img" -nt "$ASSETS/emmc.img.z" ]; then
+    echo "Packing Galaxy S3 images into APK assets..."
+    cp "$IMG/zImage" "$IMG/ramdisk.cpio.gz" "$IMG/cmdline" "$ASSETS/"
+    gzip -6 -c "$IMG/emmc.img" > "$ASSETS/emmc.img.z"
 fi
 
 cd "$APP"

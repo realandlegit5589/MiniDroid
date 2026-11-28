@@ -17,8 +17,8 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 
 /**
- * Displays the 320x480 Android 1.6 framebuffer with aspect-ratio preservation,
- * maps touch input 1:1 to Goldfish touchscreen coordinates, and forwards IME/keyboard input.
+ * Displays the Galaxy S3 framebuffer (720x1280 once s3cfb is up) with aspect-ratio preservation,
+ * maps touch input to the QEMU usb-touchscreen, and forwards IME/keyboard input.
  */
 class EmulatorView @JvmOverloads constructor(
     context: Context,

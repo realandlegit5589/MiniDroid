@@ -115,14 +115,14 @@ class EmulatorService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_RESTART -> {
-                beginForeground("Restarting Android 1.6...")
+                beginForeground("Restarting Galaxy S3 (Android 4.1)...")
                 thread(name = "MiniDroidRestart") {
                     stopQemuProcess()
                     launchQemu()
                 }
             }
             else -> {
-                beginForeground("Starting Android 1.6...")
+                beginForeground("Starting Galaxy S3 (Android 4.1)...")
                 synchronized(procLock) {
                     if (qemuProcess?.isAlive == true) {
                         return START_STICKY
@@ -144,7 +144,7 @@ class EmulatorService : Service() {
     private fun launchQemu() {
         try {
             lastError = null
-            updateState("Preparing Android 1.6 images...", false)
+            updateState("Preparing Galaxy S3 (Android 4.1) images...", false)
             ImageInstaller.ensureImagesExtracted(this) { msg ->
                 updateState(msg, false)
             }
@@ -159,38 +159,24 @@ class EmulatorService : Service() {
             val bootLog = ImageInstaller.bootLogFile(this)
             bootLog.delete()
 
-            val machineArg = buildString {
-                append("goldfish")
-                append(",system=").append(ImageInstaller.systemFile(this@EmulatorService).absolutePath)
-                append(",userdata=").append(ImageInstaller.userdataFile(this@EmulatorService).absolutePath)
-                append(",cache=").append(ImageInstaller.cacheFile(this@EmulatorService).absolutePath)
-                append(",sdcard=").append(ImageInstaller.sdcardFile(this@EmulatorService).absolutePath)
-                append(",width=320,height=480")
-            }
-
-            val resolvFile = File(filesDir, "resolv.conf")
-            writeHostResolvConf(resolvFile, null)
-            registerHostDnsSync(resolvFile)
-
-            if (qemudServer == null) {
-                qemudServer = QemudServer(applicationContext, QEMUD_PORT).apply { start() }
-            }
-            if (audioServer == null) {
-                audioServer = AudioPlaybackServer(AUDIO_PORT).apply { start() }
-            }
-
+            // Galaxy S3 GT-I9300 on the Exynos4412 board: stock kernel + ramdisk,
+            // eMMC on SDHCI2, console on UART2 (ttySAC2), touch + keyboard on USB.
+            val cpus = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
             val cmd = listOf(
                 qemuBin.absolutePath,
                 "-L", filesDir.absolutePath,
-                "-M", machineArg,
-                "-m", "128M",
+                "-M", "galaxys3",
+                "-m", "1G",
+                "-smp", cpus.toString(),
                 "-kernel", ImageInstaller.kernelFile(this).absolutePath,
                 "-initrd", ImageInstaller.ramdiskFile(this).absolutePath,
-                "-append", "qemu=1 console=ttyS0 android.checkjni=1 android.ndns=1 android.qemud=ttyS1 android.ril=ttyS1",
-                "-nic", "user,model=smc91c111,hostfwd=tcp:127.0.0.1:$ADB_PORT-:5555",
-                "-chardev", "socket,id=audio0,host=127.0.0.1,port=$AUDIO_PORT",
+                "-append", ImageInstaller.kernelCmdline(this),
+                "-drive", "if=sd,index=0,format=raw,file=${ImageInstaller.emmcFile(this).absolutePath}",
+                "-device", "usb-touchscreen",
+                "-device", "usb-kbd",
+                "-serial", "null",
+                "-serial", "null",
                 "-serial", "file:${bootLog.absolutePath}",
-                "-serial", "tcp:127.0.0.1:$QEMUD_PORT",
                 "-vnc", "127.0.0.1:1",
                 "-display", "none"
             )
@@ -198,14 +184,13 @@ class EmulatorService : Service() {
             val pb = ProcessBuilder(cmd)
             pb.directory(filesDir)
             pb.environment()["TMPDIR"] = cacheDir.absolutePath
-            pb.environment()["SLIRP_RESOLV_CONF"] = resolvFile.absolutePath
             pb.redirectErrorStream(true)
 
             if (httpServer == null) {
                 httpServer = SharedHttpServer(applicationContext).apply { start() }
             }
 
-            updateState("Booting Android 1.6...", true)
+            updateState("Booting Galaxy S3 (Android 4.1)...", true)
             val proc = pb.start()
             synchronized(procLock) {
                 qemuProcess = proc
@@ -364,7 +349,7 @@ class EmulatorService : Service() {
             Notification.Builder(this)
         }
         return builder
-            .setContentTitle("MiniDroid (Android 1.6)")
+            .setContentTitle("MiniDroid (Galaxy S3 (Android 4.1))")
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentIntent(openIntent)
