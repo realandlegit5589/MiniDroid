@@ -249,15 +249,17 @@ on post-fs-data
     setprop net.dns2 8.8.8.8
     setprop service.adb.tcp.port 5555
 
-on property:sys.boot_completed=1
+on boot
     # Shell on the emulated UART console (ttySAC2), independent of adbd
     start console
-
-on boot
     # FIMG2D (2D blitter) is not emulated: blits would time out and nothing
     # reaches the screen.  Without access, Samsung's Skia/gralloc paths fall
     # back to software drawing.
     chmod 0000 /dev/fimg2d
+    # pegasusq hotplugs cores from run-queue statistics that never ask for
+    # more than CPU0 under QEMU, leaving the software renderer and the whole
+    # framework on one core.  Keep all four online.
+    write /sys/devices/system/cpu/cpufreq/pegasusq/hotplug_lock 4
 
 service minidroid-netd /system/bin/minidroid-netd /dev/ttyUSB0
     class main
@@ -268,7 +270,7 @@ service minidroid-netd /system/bin/minidroid-netd /dev/ttyUSB0
 # Services that drive hardware with no emulated counterpart.  cbd keeps
 # power-cycling the HSIC link to boot the XMM6262 modem, which resets the
 # EHCI PHY and re-enumerates every USB device (touch, network, audio).
-DISABLE_SERVICES = ("cpboot-daemon", "gpsd")
+DISABLE_SERVICES = ("cpboot-daemon", "gpsd", "mcDriverDaemon")
 
 
 def disable_services(rc_text, report):
@@ -348,24 +350,75 @@ def need(tool):
     return path
 
 
-def make_ext4(path, size, label):
+# Files a retail phone keeps on /efs.  Without factorymode/keystr = "ON",
+# Samsung's FactoryTestApp believes the phone is on the production line and
+# paints its hardware-info overlay over every screen.  The app also rewrites
+# them to "OFF" when it sees no SIM, so they are made immutable (chattr +i).
+EFS_FILES = {
+    "FactoryApp/factorymode": "ON",
+    "FactoryApp/keystr": "ON",
+}
+
+
+def make_ext4(path, size, label, files=None, workdir=None):
     with open(path, "wb") as f:
         f.truncate(size)
-    subprocess.run([need("mke2fs"), "-q", "-F", "-t", "ext4", "-L", label,
-                    "-O", "^metadata_csum,^64bit,^huge_file,^dir_nlink,^extra_isize",
-                    "-I", "256", "-b", "4096", path], check=True)
+    cmd = [need("mke2fs"), "-q", "-F", "-t", "ext4", "-L", label,
+           "-O", "^metadata_csum,^64bit,^huge_file,^dir_nlink,^extra_isize",
+           "-I", "256", "-b", "4096"]
+    if files:
+        root = os.path.join(workdir, label + "-root")
+        for rel, text in files.items():
+            p = os.path.join(root, rel)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w") as f:
+                f.write(text)
+        cmd += ["-d", root]
+    subprocess.run(cmd + [path], check=True)
+    if files:
+        sif = []
+        for rel in files:
+            sif += [f"sif /{rel} uid 1000", f"sif /{rel} gid 1000",
+                    f"sif /{rel} mode 0100644",
+                    # extents (0x80000) + immutable (0x10)
+                    f"sif /{rel} flags 0x80010"]
+        for d in sorted({os.path.dirname(rel) for rel in files} - {""}):
+            sif += [f"sif /{d} uid 1000", f"sif /{d} gid 1000"]
+        script = os.path.join(workdir, label + ".debugfs")
+        with open(script, "w") as f:
+            f.write("\n".join(sif) + "\n")
+        subprocess.run([need("debugfs"), "-w", "-f", script, path],
+                       check=True, capture_output=True)
+
+
+OVERLAY = os.path.join(ROOT, "exynos4412", "firmware", "overlay")
+
+
+def have_gles():
+    """True when scripts/build-gles.sh has filled the overlay."""
+    egl = os.path.join(OVERLAY, "system", "lib", "egl")
+    return all(os.path.exists(os.path.join(egl, f"lib{api}_{drv}.so"))
+               for api in ("EGL", "GLESv1_CM", "GLESv2")
+               for drv in ("minidroid", "swiftshader"))
 
 
 def apply_fixes(system_raw, workdir, report):
     """Apply exynos4412/firmware/s3-fixes.txt to SYSTEM with debugfs."""
     debugfs = need("debugfs")
     cmds = []
-    overlay = os.path.join(ROOT, "exynos4412", "firmware", "overlay")
+    overlay = OVERLAY
+    gles = have_gles()
+    log(report, "GLES: SwiftShader GLES 2.0 + pixelflinger composition" if gles else
+        "GLES: scripts/build-gles.sh not run; software GLES 1.x only, hwui disabled")
     for line in open(FIXES):
         line = line.split("#", 1)[0].strip()
         if not line:
             continue
         op, *args = line.split()
+        if op in ("gles", "nogles"):
+            if (op == "gles") != gles:
+                continue
+            op, *args = args
         if op == "disable":                 # rename blob so the HAL loader skips it
             for p in args:
                 cmds += [f"ln {p} {p}.minidroid-disabled", f"unlink {p}"]
@@ -379,6 +432,8 @@ def apply_fixes(system_raw, workdir, report):
                 f.write(text)
             cmds += [f"rm {path}", f"write {tmp} {path}",
                      f"sif {path} mode 0100644", f"sif {path} uid 0", f"sif {path} gid 0"]
+        elif op == "symlink":               # symlink <guest path> <target>
+            cmds += [f"rm {args[0]}", f"symlink {args[0]} {args[1]}"]
         elif op == "prop":                  # prop key=value (build.prop)
             cmds.append(("prop", args[0]))
         else:
@@ -509,11 +564,12 @@ def cmd_prepare(args):
     if not args.no_fixes:
         patch_ramdisk(os.path.join(out, "ramdisk.cpio.gz"), report)
 
-    # qemu=1 qemu.gles=0 become ro.kernel.qemu / ro.kernel.qemu.gles: Android
-    # 4.1's GLES20Canvas.isAvailable() then reports no hwui, so apps draw in
-    # software instead of crashing with "eglConfig not initialized".
+    # GLES 2.0 (hwui, TouchWiz effects) comes from the SwiftShader driver
+    # in SYSTEM.  Without it, qemu=1 qemu.gles=0 (ro.kernel.qemu*) make
+    # Android 4.1's GLES20Canvas.isAvailable() report no hwui, so apps draw
+    # in software instead of failing with "eglConfig not initialized".
     cmdline = ("console=ttySAC2,115200 loglevel=4 androidboot.console=ttySAC2 "
-               "qemu=1 qemu.gles=0 "
+               + ("" if have_gles() or args.no_fixes else "qemu=1 qemu.gles=0 ") +
                "lcdtype=8 vmalloc=144m consoleblank=0 "
                "androidboot.serialno=MINIDROIDS3 androidboot.bootloader=I9300MINIDROID "
                "androidboot.emmc_checksum=3 androidboot.odin_download=1 "
@@ -562,7 +618,8 @@ def cmd_prepare(args):
             elif fs == "ext4":
                 tmp = os.path.join(work, f"{name.lower()}.ext4")
                 # USERDATA: keep a modest filesystem inside the big partition
-                make_ext4(tmp, min(limit, 4 << 30), name.lower())
+                make_ext4(tmp, min(limit, 4 << 30), name.lower(),
+                          EFS_FILES if name == "EFS" else None, work)
                 copy_into(disk, first * SECTOR, tmp, limit)
                 os.unlink(tmp)
                 log(report, f"p{parts.index((_n, first, last)) + 1:<2} {name:<9} <- new ext4")

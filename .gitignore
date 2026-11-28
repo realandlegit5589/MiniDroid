@@ -34,3 +34,7 @@ android-app/.idea/
 android-app/app/src/main/jniLibs/
 android-app/app/src/main/assets/images/
 __pycache__/
+
+# Guest GL driver build (scripts/build-gles.sh) and its outputs
+build-gles/
+exynos4412/firmware/overlay/system/lib/egl/

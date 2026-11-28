@@ -5,27 +5,41 @@
 #   remove  <path...>      delete
 #   write   <path> <text>  replace file with text (\n escapes allowed)
 #   prop    key=value      set in build.prop
+#   symlink <path> <target> create a symbolic link
+#
+# A line prefixed with "gles" applies only when scripts/build-gles.sh has
+# put the GL libraries into the overlay; "nogles" lines apply otherwise.
 #
 # Anything placed under exynos4412/firmware/overlay/system/ is copied over
 # the SYSTEM partition afterwards (e.g. an AOSP 4.1 gralloc.default.so).
 
 # --- Graphics -------------------------------------------------------------
-# QEMU has no Mali-400 MP4.  Point EGL at Android's software renderer
-# (libGLES_android.so ships in the stock image) and drop the vendor GL.
-write   /lib/egl/egl.cfg 0 0 android\n
+# QEMU has no Mali-400 MP4.  The vendor GL is dropped; EGL loads the
+# "minidroid" dispatch driver (exynos4412/gles/shim), which runs
+# SurfaceFlinger and the boot animation on Android's pixelflinger renderer
+# (libGLES_android, GLES 1.x, fast at composition) and every other process
+# on SwiftShader (GLES 1.1/2.0, JIT-compiled for ARMv7 NEON).  All of them
+# are built by scripts/build-gles.sh into overlay/system/lib/egl/.
+gles    write   /lib/egl/egl.cfg 0 0 android\n0 1 minidroid\n
+# Without build-gles.sh: pixelflinger only (GLES 1.x); s3-firmware.py also
+# switches hwui off then (qemu.gles=0 on the kernel command line).
+nogles  write   /lib/egl/egl.cfg 0 0 android\n
 disable /lib/egl/libEGL_mali.so /lib/egl/libGLESv1_CM_mali.so /lib/egl/libGLESv2_mali.so
+# SwiftShader's GLES libraries dlopen() libEGL_swiftshader.so by bare name,
+# which Jelly Bean's linker only looks up in /system/lib.
+gles    symlink /lib/libEGL_swiftshader.so /system/lib/egl/libEGL_swiftshader.so
+gles    symlink /lib/libGLESv2_swiftshader.so /system/lib/egl/libGLESv2_swiftshader.so
+gles    symlink /lib/libGLESv1_CM_swiftshader.so /system/lib/egl/libGLESv1_CM_swiftshader.so
 # hwcomposer drives FIMG2D and FIMD overlay ioctls; SurfaceFlinger falls back
 # to GLES composition without it.
 disable /lib/hw/hwcomposer.exynos4.so /lib/hw/hwcomposer.smdk4x12.so
 # The vendor gralloc allocates through UMP/Mali; without it the HAL loader
 # falls back to gralloc.default.so (framebuffer + ashmem, software only).
 disable /lib/hw/gralloc.smdk4x12.so /lib/hw/gralloc.exynos4.so
-# hwui (GLES2) is unavailable with the software renderer; it is switched
-# off through the kernel command line (qemu=1 qemu.gles=0, see
-# s3-firmware.py) which Android 4.1's GLES20Canvas.isAvailable() honours.
+# Partial-update hwui needs EGL_SWAP_BEHAVIOR_PRESERVED on every frame;
+# full redraws are cheaper with a software rasterizer.  (debug.sf.hw=0 must
+# NOT be set: it makes SurfaceFlinger demand an EGL_SLOW_CONFIG config.)
 prop    debug.hwui.render_dirty_regions=false
-prop    debug.egl.hw=0
-prop    debug.sf.hw=0
 
 # --- Hardware without an emulated counterpart -------------------------------
 # Camera ISP, MFC video codec, GPS and NFC chips are absent; their HALs probe

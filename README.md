@@ -21,9 +21,11 @@ the git history (tag/commit `137de79`).
 | File | Contents |
 |---|---|
 | `exynos4412.c` | Exynos4412 SoC: 4× Cortex-A9 (MPIDR cluster 0xA, EL3 on), SCU, PL310 L2, PL390 GIC with the 4412's per-CPU register banking (0x4000 stride), iROM/iRAM, chip ID `0xE4412211`, and the stock QEMU Exynos models (UART, I2C, SDHCI, FIMD, PWM, RTC, PL330, EHCI) rewired to the 4412 interrupt map |
-| `exynos4412_devices.c` | 4412-only blocks: 20-group interrupt combiner, MCT with four per-core local timers on PPI 28, CMU (PLL lock and mux/div status), PMU (core power-up, reset, power-off), GPIO with readback and GPX EINT, MIPI-DSI master stub, DesignWare "mshci" stub with an empty slot, TMU, and generic register files |
+| `exynos4412_devices.c` | 4412-only blocks: 20-group interrupt combiner, MCT with four per-core local timers on PPI 28, CMU (PLL lock and mux/div status), PMU (core power-up, reset, power-off), GPIO with readback, GPX EINT and up to two bit-banged I2C buses per block (i2c-gpio 8, 14, 17), MIPI-DSI master stub, DesignWare "mshci" stub with an empty slot, TMU, ADC, HDMI PHY I2C stub, and generic register files |
 | `galaxys3.c` | `-M galaxys3` machine: 1 GiB at 0x40000000, machine id 3765 (SMDK4412), eMMC on SDHCI2 with card detect on GPX3(4), and hardware keys on the real GPX lines (Home GPX0.1, Vol+ GPX2.2, Power GPX2.7, Vol− GPX3.3) |
 | `usb_touchscreen.c` | `usb-touchscreen`: a USB HID digitizer, so the stock kernel's EHCI + USB HID stack delivers `BTN_TOUCH`/`ABS_X`/`ABS_Y` touch input to Android |
+| `usb_netserial.c` | `usb-netserial`: a PL2303 USB-serial adapter carrying SLIP to a QEMU netdev; the guest's `minidroid-netd` bridges it to `tun0` (10.0.2.15) |
+| `s3_power.c` | I2C chips the kernel probes: MAX77686 PMIC + RTC, MAX77693 MFD (charger, MUIC, haptic), MAX17047 fuel gauge (QOM property `soc`), and the Cypress touch-key controller (reports current firmware, so the driver skips its 10-minute ISSP re-flash) |
 | `../firmware/irom.S` | Boot ROM, assembled into `exynos4412_irom.h` by `scripts/gen-irom.sh`. It acts as the **TrustZone monitor** for the stock kernel's `smc` calls (CPU1BOOT, L2X0 setup, secure SFR read/write) and holds the **secondary-CPU pen** that polls `SYSRAM_NS + 0x1C + 4·cpu` |
 
 All addresses, IRQs and boot ABI details come from Samsung's GT-I9300 kernel
@@ -38,10 +40,19 @@ sources (`arch/arm/mach-exynos`, "midas"/"m0").
 - Writes a 16 GiB sparse **GPT eMMC** with the I9300 PIT layout: p3 EFS, p5 BOOT, p8 CACHE, p9 SYSTEM, p10 HIDDEN, p12 USERDATA, …
 - Checks the ramdisk's `mount` lines against that layout.
 - Applies **emulator fixes** to SYSTEM with `debugfs`, with no root needed (`exynos4412/firmware/s3-fixes.txt`):
-  - `egl.cfg` points to Android's software GLES renderer.
+  - `egl.cfg` selects the `minidroid` GL driver (see *Graphics*), or Android's software GLES 1.x renderer with hwui off if `scripts/build-gles.sh` has not been run.
   - Mali EGL, the FIMG2D hwcomposer, camera and GPS HALs are disabled.
-  - hwui is turned off.
-  - The overlay in `exynos4412/firmware/overlay/` is copied in (an IDC file for the USB touchscreen and a keyboard layout that maps Esc to Back and Menu to Menu).
+  - The overlay in `exynos4412/firmware/overlay/` is copied in (GL libraries, an IDC file for the USB touchscreen, a keyboard layout that maps Esc to Back and Menu to Menu, `minidroid-netd`).
+- Patches the ramdisk: adds `init.minidroid.rc` (network helper, DNS, ADB over TCP, root console on ttySAC2, all four cores kept online) and disables the modem, GPS and MobiCore daemons.
+- Creates EFS with `FactoryApp/factorymode` and `keystr` set to `ON` (immutable), so the factory hardware-info overlay stays off.
+
+### Graphics: `exynos4412/gles/`
+
+The S3's Mali-400 is not emulated; OpenGL ES runs in the guest, in software:
+- **SwiftShader** (revision `77edad29`, the last with its GLES front end) provides EGL 1.4, GLES 1.1 and **GLES 2.0**, JIT-compiled for ARMv7 NEON by Subzero. `swiftshader-armv7-android16.patch` makes it work on a Cortex-A9 (no hardware divide), and `compat/` maps its newer Android APIs onto Jelly Bean's.
+- **`shim/`** is the `minidroid` driver that `egl.cfg` names. Android 4.1 loads one GL driver for every process, so this library's exports are trampolines bound per process: SurfaceFlinger and the boot animation use Android's pixelflinger (`libGLES_android`, much faster at composition), everything else uses SwiftShader. Set the property `debug.minidroid.gl` to `android` or `swiftshader` to force one backend.
+
+Apps therefore get hardware-accelerated drawing through hwui (GLES 2.0), and GLES 2.0 games and TouchWiz effects work, rendered by the emulated CPUs. There is no host GPU acceleration.
 
 ### Android app: `android-app/`
 
@@ -56,13 +67,13 @@ The app runs `libqemu.so -M galaxys3 -smp 4 -m 1G` in a foreground service:
 
 | Area | State |
 |---|---|
-| QEMU board builds (Linux host, QEMU 11.1.3) | ✅ |
-| Samsung I9300 3.0 kernel: decompress, clocks (APLL 1.4 GHz), CMA, L2 via SMC, all 4 cores via the TrustZone monitor and pen | ✅ verified with a kernel built from LineageOS `cm-10.1` sources |
-| Further boot | ⚠️ That test kernel was built with gcc 9 and corrupts its own memory in core code during `driver_init`, before any Samsung driver runs. This looks like a miscompile of a 2013 kernel, not a board fault, but it needs confirming with the stock `zImage` (Samsung built it with gcc 4.4) |
-| eMMC/SDHCI, display (FIMD/s3cfb), USB HID input | Wired up, but not yet exercised by a kernel that gets that far |
-| Firmware tool (tar.md5, boot.img, sparse images, GPT, debugfs fixes) | ✅ tested on a synthetic I9300-style package |
-| Android app | Updated for the new board, but not built here (no Android SDK/NDK in this environment) |
-| Not emulated yet | Melfas touch IC and Cypress touch keys (replaced by USB input), MAX77686/77693 PMIC and fuel gauge (Android may report 0 % battery), WM1811 audio, Mali-400 (software GL), XMM6262 modem, Wi-Fi. There is **no network**, so the old ADB-over-TCP APK installer and the shared-folder browser do not work on this board yet |
+| Stock I9300UBELL6 (Android 4.1.2, kernel 3.0.31) boots to the TouchWiz lock screen and home screen | ✅ about 3½ minutes to `sys.boot_completed` on a 4-core host |
+| Display (FIMD/s3cfb), USB touchscreen and keyboard, GPX hardware keys | ✅ |
+| OpenGL ES 2.0 in apps (hwui, wallpaper), GLES 1.x composition | ✅ software rendering, see *Graphics* |
+| Network: ADB over TCP (`adb connect 127.0.0.1:15555`), slirp user networking | ✅ DNS needs a host resolver |
+| Battery (MAX17047/MAX77693), RTC, temperature ADC, USB audio card | ✅ reported as 100 %, 4.2 V, 25 °C |
+| Speed | ⚠️ Everything, GL included, runs on emulated Cortex-A9s. The first minutes after boot are slow, and Android may kill a background app or two for not responding |
+| Not emulated | Mali-400 (software GL instead), Melfas touch IC (USB touch instead), WM1811 codec (USB audio instead), XMM6262 modem, Wi-Fi/Bluetooth, camera, GPS |
 
 ## Building
 
@@ -76,7 +87,16 @@ ninja qemu-system-arm
 ```
 (On macOS use `build-mac/` and add `--enable-cocoa`.)
 
-### 2. Convert your firmware and run it
+### 2. Guest OpenGL ES driver (optional, recommended)
+```bash
+# needs git, cmake, ninja and Android NDK r23c (the last NDK with API 16)
+GLES_NDK=~/android-ndk-r23c scripts/build-gles.sh
+```
+This fetches SwiftShader and the Jelly Bean headers into `build-gles/` and
+puts the libraries into `exynos4412/firmware/overlay/system/lib/egl/`. Skip it
+and the image falls back to software GLES 1.x with hwui off.
+
+### 3. Convert your firmware and run it
 ```bash
 # needs e2fsprogs (mke2fs, debugfs): apt install e2fsprogs / brew install e2fsprogs
 python3 scripts/s3-firmware.py prepare ~/Downloads/I9300XXDLJ4_*.tar.md5 --out images/
@@ -94,7 +114,7 @@ python3 scripts/s3-debug-boot.py --qemu build-linux/qemu-system-arm \
 ```
 This dumps every CPU's registers and the kernel log ring buffer from guest RAM.
 
-### 3. Android arm64 binary and APK
+### 4. Android arm64 binary and APK
 ```bash
 ./scripts/fetch-android-deps.sh
 ./scripts/build-android-deps.sh

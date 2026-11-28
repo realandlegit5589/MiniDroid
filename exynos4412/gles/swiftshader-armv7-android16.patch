@@ -1,0 +1,164 @@
+MiniDroid: SwiftShader 77edad29 (legacy GLES front end) on Android 4.1 / ARMv7.
+
+- Subzero ARM32: Cortex-A9 (Exynos 4412) has no SDIV/UDIV in ARM state, so
+  target plain NEON instead of HWDivArm and resolve the runtime helpers the
+  generated code then calls (__divsi3, __udivdi3, memcpy, fmodf, ...) when a
+  routine is loaded.
+- Subzero ARM32: outside the NaCl sandbox, call external symbols through a
+  register (MOVW/MOVT + BLX).  A BL to a helper in a shared library is out
+  of range and the loader has no R_ARM_CALL support.
+- CPUID: on Android size the renderer by configured, not online, cores
+  (mobile kernels hotplug idle cores).
+
+diff --git a/src/Common/CPUID.cpp b/src/Common/CPUID.cpp
+index c0800342..5c024c09 100644
+--- a/src/Common/CPUID.cpp
++++ b/src/Common/CPUID.cpp
+@@ -246,6 +246,10 @@ namespace sw
+ 
+ 				systemAffinityMask >>= 1;
+ 			}
++		#elif defined(__ANDROID__)
++			// Mobile kernels hotplug idle cores; size the renderer for all of
++			// them rather than for however many happen to be online now.
++			cores = sysconf(_SC_NPROCESSORS_CONF);
+ 		#else
+ 			cores = sysconf(_SC_NPROCESSORS_ONLN);
+ 		#endif
+diff --git a/src/Reactor/SubzeroReactor.cpp b/src/Reactor/SubzeroReactor.cpp
+index c536639d..edbe08a6 100644
+--- a/src/Reactor/SubzeroReactor.cpp
++++ b/src/Reactor/SubzeroReactor.cpp
+@@ -55,6 +55,8 @@
+ #include <iostream>
+ #include <limits>
+ #include <mutex>
++#include <cmath>
++#include <cstring>
+ 
+ // Subzero utility functions
+ // These functions only accept and return Subzero (Ice) types, and do not access any globals.
+@@ -481,6 +483,75 @@ inline const SectionHeader *elfSection(const ElfHeader *elfHeader, int index)
+ 	return &sectionHeader(elfHeader)[index];
+ }
+ 
++// Runtime helpers that Subzero-generated code may call by name (see
++// third_party/subzero/src/IceTargetLowering.def).  They are referenced as
++// undefined ELF symbols and resolved here when the routine is loaded.
++namespace {
++extern "C" {
++int32_t sz_divsi3(int32_t a, int32_t b) { return a / b; }
++uint32_t sz_udivsi3(uint32_t a, uint32_t b) { return a / b; }
++int32_t sz_modsi3(int32_t a, int32_t b) { return a % b; }
++uint32_t sz_umodsi3(uint32_t a, uint32_t b) { return a % b; }
++int64_t sz_divdi3(int64_t a, int64_t b) { return a / b; }
++uint64_t sz_udivdi3(uint64_t a, uint64_t b) { return a / b; }
++int64_t sz_moddi3(int64_t a, int64_t b) { return a % b; }
++uint64_t sz_umoddi3(uint64_t a, uint64_t b) { return a % b; }
++int32_t sz_popcountsi2(uint32_t a) { return __builtin_popcount(a); }
++int32_t sz_popcountdi2(uint64_t a) { return __builtin_popcountll(a); }
++int64_t sz_fptosi_f32_i64(float a) { return (int64_t)a; }
++int64_t sz_fptosi_f64_i64(double a) { return (int64_t)a; }
++uint32_t sz_fptoui_f32_i32(float a) { return (uint32_t)a; }
++uint64_t sz_fptoui_f32_i64(float a) { return (uint64_t)a; }
++uint32_t sz_fptoui_f64_i32(double a) { return (uint32_t)a; }
++uint64_t sz_fptoui_f64_i64(double a) { return (uint64_t)a; }
++float sz_sitofp_i64_f32(int64_t a) { return (float)a; }
++double sz_sitofp_i64_f64(int64_t a) { return (double)a; }
++float sz_uitofp_i32_f32(uint32_t a) { return (float)a; }
++double sz_uitofp_i32_f64(uint32_t a) { return (double)a; }
++float sz_uitofp_i64_f32(uint64_t a) { return (float)a; }
++double sz_uitofp_i64_f64(uint64_t a) { return (double)a; }
++}
++
++void *lookupExternalSymbol(const char *name)
++{
++	static const struct { const char *name; void *address; } symbols[] = {
++		{ "__divsi3", reinterpret_cast<void *>(sz_divsi3) },
++		{ "__udivsi3", reinterpret_cast<void *>(sz_udivsi3) },
++		{ "__modsi3", reinterpret_cast<void *>(sz_modsi3) },
++		{ "__umodsi3", reinterpret_cast<void *>(sz_umodsi3) },
++		{ "__divdi3", reinterpret_cast<void *>(sz_divdi3) },
++		{ "__udivdi3", reinterpret_cast<void *>(sz_udivdi3) },
++		{ "__moddi3", reinterpret_cast<void *>(sz_moddi3) },
++		{ "__umoddi3", reinterpret_cast<void *>(sz_umoddi3) },
++		{ "__popcountsi2", reinterpret_cast<void *>(sz_popcountsi2) },
++		{ "__popcountdi2", reinterpret_cast<void *>(sz_popcountdi2) },
++		{ "__Sz_fptosi_f32_i64", reinterpret_cast<void *>(sz_fptosi_f32_i64) },
++		{ "__Sz_fptosi_f64_i64", reinterpret_cast<void *>(sz_fptosi_f64_i64) },
++		{ "__Sz_fptoui_f32_i32", reinterpret_cast<void *>(sz_fptoui_f32_i32) },
++		{ "__Sz_fptoui_f32_i64", reinterpret_cast<void *>(sz_fptoui_f32_i64) },
++		{ "__Sz_fptoui_f64_i32", reinterpret_cast<void *>(sz_fptoui_f64_i32) },
++		{ "__Sz_fptoui_f64_i64", reinterpret_cast<void *>(sz_fptoui_f64_i64) },
++		{ "__Sz_sitofp_i64_f32", reinterpret_cast<void *>(sz_sitofp_i64_f32) },
++		{ "__Sz_sitofp_i64_f64", reinterpret_cast<void *>(sz_sitofp_i64_f64) },
++		{ "__Sz_uitofp_i32_f32", reinterpret_cast<void *>(sz_uitofp_i32_f32) },
++		{ "__Sz_uitofp_i32_f64", reinterpret_cast<void *>(sz_uitofp_i32_f64) },
++		{ "__Sz_uitofp_i64_f32", reinterpret_cast<void *>(sz_uitofp_i64_f32) },
++		{ "__Sz_uitofp_i64_f64", reinterpret_cast<void *>(sz_uitofp_i64_f64) },
++		{ "memcpy", reinterpret_cast<void *>(static_cast<void *(*)(void *, const void *, size_t)>(memcpy)) },
++		{ "memmove", reinterpret_cast<void *>(static_cast<void *(*)(void *, const void *, size_t)>(memmove)) },
++		{ "memset", reinterpret_cast<void *>(static_cast<void *(*)(void *, int, size_t)>(memset)) },
++		{ "fmodf", reinterpret_cast<void *>(static_cast<float (*)(float, float)>(fmodf)) },
++		{ "fmod", reinterpret_cast<void *>(static_cast<double (*)(double, double)>(fmod)) },
++	};
++
++	for(const auto &symbol : symbols)
++	{
++		if(strcmp(symbol.name, name) == 0) return symbol.address;
++	}
++	return nullptr;
++}
++}  // anonymous namespace
++
+ static void *relocateSymbol(const ElfHeader *elfHeader, const Elf32_Rel &relocation, const SectionHeader &relocationTable)
+ {
+ 	const SectionHeader *target = elfSection(elfHeader, relocationTable.sh_info);
+@@ -510,6 +581,17 @@ static void *relocateSymbol(const ElfHeader *elfHeader, const Elf32_Rel &relocat
+ 			const SectionHeader *target = elfSection(elfHeader, symbol.st_shndx);
+ 			symbolValue = reinterpret_cast<void *>((intptr_t)elfHeader + symbol.st_value + target->sh_offset);
+ 		}
++		else if(section == SHN_UNDEF)
++		{
++			const SectionHeader *stringTable = elfSection(elfHeader, symbolTable->sh_link);
++			const char *name = reinterpret_cast<const char *>(elfHeader) + stringTable->sh_offset + symbol.st_name;
++			symbolValue = lookupExternalSymbol(name);
++			if(!symbolValue)
++			{
++				ASSERT(false && "Unresolved external symbol");
++				return nullptr;
++			}
++		}
+ 		else
+ 		{
+ 			return nullptr;
+@@ -886,7 +968,9 @@ Nucleus::Nucleus()
+ 
+ #if defined(__arm__)
+ 	Flags.setTargetArch(Ice::Target_ARM32);
+-	Flags.setTargetInstructionSet(Ice::ARM32InstructionSet_HWDivArm);
++	// ARMv7-A does not guarantee SDIV/UDIV in ARM state (Cortex-A8/A9 lack
++	// them); integer division goes through the runtime helpers below.
++	Flags.setTargetInstructionSet(Ice::ARM32InstructionSet_Neon);
+ #elif defined(__mips__)
+ 	Flags.setTargetArch(Ice::Target_MIPS32);
+ 	Flags.setTargetInstructionSet(Ice::BaseInstructionSet);
+diff --git a/third_party/subzero/src/IceTargetLoweringARM32.cpp b/third_party/subzero/src/IceTargetLoweringARM32.cpp
+index 750374e7..dc4b4e1e 100644
+--- a/third_party/subzero/src/IceTargetLoweringARM32.cpp
++++ b/third_party/subzero/src/IceTargetLoweringARM32.cpp
+@@ -3815,8 +3815,12 @@ void TargetARM32::lowerCall(const InstCall *Instr) {
+ 
+   // Allow ConstantRelocatable to be left alone as a direct call, but force
+   // other constants like ConstantInteger32 to be in a register and make it an
+-  // indirect call.
+-  if (!llvm::isa<ConstantRelocatable>(CallTarget)) {
++  // indirect call.  Outside the NaCl sandbox the target may be anywhere in
++  // the address space (e.g. a runtime helper in a shared library, resolved
++  // when SwiftShader loads the routine), beyond the +/-32MB reach of BL and
++  // with no R_ARM_CALL support in the loader: call through a register
++  // loaded with MOVW/MOVT instead.
++  if (!llvm::isa<ConstantRelocatable>(CallTarget) || !NeedSandboxing) {
+     CallTarget = legalize(CallTarget, Legal_Reg);
+   }
+ 
