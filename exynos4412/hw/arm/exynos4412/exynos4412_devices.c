@@ -756,6 +756,7 @@ struct E4412GpioState {
     bool eint;
     uint32_t regs[GPIO_SIZE / 4];
     uint8_t input[GPIO_SIZE / 0x20];    /* external level per bank */
+    uint8_t driven[GPIO_SIZE / 0x20];   /* pins with an external driver */
     uint32_t eint_con[4], eint_flt[8], eint_mask[4], eint_pend[4];
     qemu_irq out[17];
 
@@ -805,6 +806,7 @@ static void gpio_set_input(void *opaque, int n, int level)
     int bank = (GPX_BANK0 >> 5) + reg;
     bool old = (s->input[bank] >> bit) & 1;
 
+    s->driven[bank] |= 1 << bit;
     if (level) {
         s->input[bank] |= 1 << bit;
     } else {
@@ -859,7 +861,19 @@ static uint64_t gpio_read(void *opaque, hwaddr off, unsigned size)
                 out_mask |= 1 << pin;
             }
         }
-        uint32_t v = (s->regs[off >> 2] & out_mask) | (s->input[bank] & ~out_mask);
+        /* Undriven inputs follow the pull resistor: PUD 1 = pull-down */
+        uint32_t pud = s->regs[(off + 4) >> 2];
+        uint32_t in = 0;
+        for (int pin = 0; pin < 8; pin++) {
+            bool level;
+            if (s->driven[bank] & (1 << pin)) {
+                level = (s->input[bank] >> pin) & 1;
+            } else {
+                level = ((pud >> (pin * 2)) & 3) != 1;
+            }
+            in |= level << pin;
+        }
+        uint32_t v = (s->regs[off >> 2] & out_mask) | (in & ~out_mask);
         if (s->bb_bus && (off - 4) == s->bb_bank) {
             /* Open drain: the line is low if anyone pulls it low */
             v &= ~(1u << s->bb_sda);
