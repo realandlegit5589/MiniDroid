@@ -283,9 +283,14 @@ static void exynos4412_realize(DeviceState *socdev, Error **errp)
     qdev_prop_set_uint32(s->gpio_right, "bitbang-bank", 0x2a0);
     qdev_prop_set_uint32(s->gpio_right, "bitbang-scl", 1);
     qdev_prop_set_uint32(s->gpio_right, "bitbang-sda", 0);
+    /* GPL0(1)=SCL, GPL0(2)=SDA: Cypress touch keys (i2c-gpio bus 8) */
+    qdev_prop_set_uint32(s->gpio_right, "bitbang2-bank", 0x0c0);
+    qdev_prop_set_uint32(s->gpio_right, "bitbang2-scl", 1);
+    qdev_prop_set_uint32(s->gpio_right, "bitbang2-sda", 2);
     busdev = SYS_BUS_DEVICE(s->gpio_right);
     sysbus_realize_and_unref(busdev, &error_fatal);
     s->i2c_if_pmic = (I2CBus *)qdev_get_child_bus(s->gpio_right, "i2c");
+    s->i2c_touchkey = (I2CBus *)qdev_get_child_bus(s->gpio_right, "i2c.1");
     sysbus_mmio_map(busdev, 0, EXYNOS4412_GPIO_RIGHT_BASE);
     for (int i = 0; i < 16; i++) {
         sysbus_connect_irq(busdev, i, exynos4412_spi(s, E4412_SPI_EINT0 + i));

@@ -760,12 +760,14 @@ struct E4412GpioState {
     uint32_t eint_con[4], eint_flt[8], eint_mask[4], eint_pend[4];
     qemu_irq out[17];
 
-    /* Optional open-drain bit-bang I2C (i2c-gpio) on one bank */
-    uint32_t bb_bank;           /* bank offset, 0 = disabled */
-    uint32_t bb_scl, bb_sda;    /* pin numbers within the bank */
-    I2CBus *bb_bus;
-    bitbang_i2c_interface bb;
-    int bb_sda_in;              /* level driven back by the slave */
+    /* Optional open-drain bit-bang I2C (i2c-gpio) buses, each on one bank */
+    struct {
+        uint32_t bank;          /* bank offset, 0 = disabled */
+        uint32_t scl, sda;      /* pin numbers within the bank */
+        I2CBus *bus;
+        bitbang_i2c_interface bb;
+        int sda_in;             /* level driven back by the slaves */
+    } bb[2];
 };
 
 static void gpio_eint_update(E4412GpioState *s)
@@ -832,7 +834,7 @@ static void gpio_set_input(void *opaque, int n, int level)
     gpio_eint_update(s);
 }
 
-static int gpio_line_level(E4412GpioState *s, int pin);
+static int gpio_line_level(E4412GpioState *s, uint32_t bank, int pin);
 
 static uint64_t gpio_read(void *opaque, hwaddr off, unsigned size)
 {
@@ -874,11 +876,14 @@ static uint64_t gpio_read(void *opaque, hwaddr off, unsigned size)
             in |= level << pin;
         }
         uint32_t v = (s->regs[off >> 2] & out_mask) | (in & ~out_mask);
-        if (s->bb_bus && (off - 4) == s->bb_bank) {
-            /* Open drain: the line is low if anyone pulls it low */
-            v &= ~(1u << s->bb_sda);
-            if (s->bb_sda_in && gpio_line_level(s, s->bb_sda)) {
-                v |= 1u << s->bb_sda;
+        for (int i = 0; i < ARRAY_SIZE(s->bb); i++) {
+            if (s->bb[i].bus && (off - 4) == s->bb[i].bank) {
+                /* Open drain: the line is low if anyone pulls it low */
+                int sda = s->bb[i].sda;
+                v &= ~(1u << sda);
+                if (s->bb[i].sda_in && gpio_line_level(s, off - 4, sda)) {
+                    v |= 1u << sda;
+                }
             }
         }
         return v;
@@ -886,22 +891,24 @@ static uint64_t gpio_read(void *opaque, hwaddr off, unsigned size)
     return s->regs[off >> 2];
 }
 
-static int gpio_line_level(E4412GpioState *s, int pin)
+static int gpio_line_level(E4412GpioState *s, uint32_t bank, int pin)
 {
-    uint32_t con = s->regs[s->bb_bank >> 2];
-    uint32_t dat = s->regs[(s->bb_bank + 4) >> 2];
+    uint32_t con = s->regs[bank >> 2];
+    uint32_t dat = s->regs[(bank + 4) >> 2];
     bool output = ((con >> (pin * 4)) & 0xf) == 1;
 
     /* i2c-gpio drives low as output-0 and releases the line as input */
     return (output && !((dat >> pin) & 1)) ? 0 : 1;
 }
 
-static void gpio_bitbang_update(E4412GpioState *s)
+static void gpio_bitbang_update(E4412GpioState *s, int i)
 {
-    s->bb_sda_in = bitbang_i2c_set(&s->bb, BITBANG_I2C_SDA,
-                                   gpio_line_level(s, s->bb_sda));
-    s->bb_sda_in = bitbang_i2c_set(&s->bb, BITBANG_I2C_SCL,
-                                   gpio_line_level(s, s->bb_scl));
+    uint32_t bank = s->bb[i].bank;
+
+    s->bb[i].sda_in = bitbang_i2c_set(&s->bb[i].bb, BITBANG_I2C_SDA,
+                                      gpio_line_level(s, bank, s->bb[i].sda));
+    s->bb[i].sda_in = bitbang_i2c_set(&s->bb[i].bb, BITBANG_I2C_SCL,
+                                      gpio_line_level(s, bank, s->bb[i].scl));
 }
 
 static void gpio_write(void *opaque, hwaddr off, uint64_t val, unsigned size)
@@ -934,8 +941,10 @@ static void gpio_write(void *opaque, hwaddr off, uint64_t val, unsigned size)
         return;
     }
     s->regs[off >> 2] = val;
-    if (s->bb_bus && (off == s->bb_bank || off == s->bb_bank + 4)) {
-        gpio_bitbang_update(s);
+    for (int i = 0; i < ARRAY_SIZE(s->bb); i++) {
+        if (s->bb[i].bus && (off == s->bb[i].bank || off == s->bb[i].bank + 4)) {
+            gpio_bitbang_update(s, i);
+        }
     }
 }
 
@@ -965,10 +974,14 @@ static void gpio_realize(DeviceState *dev, Error **errp)
 {
     E4412GpioState *s = EXYNOS4412_GPIO(dev);
 
-    if (s->bb_bank) {
-        s->bb_bus = i2c_init_bus(dev, "i2c");
-        bitbang_i2c_init(&s->bb, s->bb_bus);
-        s->bb_sda_in = 1;
+    static const char *const names[] = { "i2c", "i2c.1" };
+
+    for (int i = 0; i < ARRAY_SIZE(s->bb); i++) {
+        if (s->bb[i].bank) {
+            s->bb[i].bus = i2c_init_bus(dev, names[i]);
+            bitbang_i2c_init(&s->bb[i].bb, s->bb[i].bus);
+            s->bb[i].sda_in = 1;
+        }
     }
 }
 
@@ -987,9 +1000,12 @@ static void gpio_reset(DeviceState *dev)
 
 static const Property gpio_props[] = {
     DEFINE_PROP_BOOL("eint", E4412GpioState, eint, false),
-    DEFINE_PROP_UINT32("bitbang-bank", E4412GpioState, bb_bank, 0),
-    DEFINE_PROP_UINT32("bitbang-scl", E4412GpioState, bb_scl, 0),
-    DEFINE_PROP_UINT32("bitbang-sda", E4412GpioState, bb_sda, 1),
+    DEFINE_PROP_UINT32("bitbang-bank", E4412GpioState, bb[0].bank, 0),
+    DEFINE_PROP_UINT32("bitbang-scl", E4412GpioState, bb[0].scl, 0),
+    DEFINE_PROP_UINT32("bitbang-sda", E4412GpioState, bb[0].sda, 1),
+    DEFINE_PROP_UINT32("bitbang2-bank", E4412GpioState, bb[1].bank, 0),
+    DEFINE_PROP_UINT32("bitbang2-scl", E4412GpioState, bb[1].scl, 0),
+    DEFINE_PROP_UINT32("bitbang2-sda", E4412GpioState, bb[1].sda, 1),
 };
 
 static void gpio_class_init(ObjectClass *klass, const void *data)

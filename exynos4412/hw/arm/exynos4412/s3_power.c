@@ -286,10 +286,68 @@ static void fg_class_init(ObjectClass *klass, const void *data)
     device_class_set_legacy_reset(dc, fg_reset);
 }
 
+/* ----------------------------------------------------------------------
+ * Cypress touch-key controller (cypress-touchkey, i2c-gpio bus 8 at 0x20).
+ *
+ * The driver reads raw bytes with no register pointer: [0] key code,
+ * [1] firmware version, [2] module version, ... [5] bit 7 = calibration
+ * done.  If the firmware version reads as 5 or older (or the bus NAKs)
+ * the probe re-flashes the chip over ISSP by bit-banging the same pins,
+ * which stalls boot for about ten minutes before giving up.  Report an
+ * up-to-date, calibrated chip with no keys pressed.
+ * ---------------------------------------------------------------------- */
+
+OBJECT_DECLARE_SIMPLE_TYPE(S3TouchKey, S3_TOUCHKEY)
+
+struct S3TouchKey {
+    I2CSlave parent_obj;
+    uint8_t idx;
+};
+
+static const uint8_t touchkey_data[8] = {
+    0x00,       /* key code: none */
+    0x06,       /* firmware version (newer than the driver's 0x05) */
+    0x05,       /* module version */
+    0x00, 0x00,
+    0x80,       /* auto-calibration complete */
+    0x00, 0x00,
+};
+
+static int touchkey_event(I2CSlave *i2c, enum i2c_event ev)
+{
+    if (ev == I2C_START_RECV) {
+        S3_TOUCHKEY(i2c)->idx = 0;
+    }
+    return 0;
+}
+
+static int touchkey_send(I2CSlave *i2c, uint8_t data)
+{
+    return 0;   /* LED, sensitivity and calibration commands: accepted */
+}
+
+static uint8_t touchkey_recv(I2CSlave *i2c)
+{
+    S3TouchKey *s = S3_TOUCHKEY(i2c);
+    uint8_t v = s->idx < sizeof(touchkey_data) ? touchkey_data[s->idx] : 0;
+
+    s->idx++;
+    return v;
+}
+
+static void touchkey_class_init(ObjectClass *klass, const void *data)
+{
+    I2CSlaveClass *k = I2C_SLAVE_CLASS(klass);
+
+    k->event = touchkey_event;
+    k->send = touchkey_send;
+    k->recv = touchkey_recv;
+}
+
 /* ---------------------------------------------------------------------- */
 
 void s3_power_attach(I2CBus *pmic_bus, I2CBus *mfd_bus, I2CBus *fg_bus,
-                     Object *machine)
+                     I2CBus *touchkey_bus, Object *machine)
 {
     static const struct { int bus; uint8_t addr; const char *chip; } chips[] = {
         { 0, 0x09, "max77686" },
@@ -312,6 +370,8 @@ void s3_power_attach(I2CBus *pmic_bus, I2CBus *mfd_bus, I2CBus *fg_bus,
     qdev_prop_set_uint8(dev, "address", 0x36);
     object_property_add_child(machine, "s3-fuelgauge", OBJECT(dev));
     qdev_realize_and_unref(dev, BUS(fg_bus), &error_fatal);
+
+    i2c_slave_create_simple(touchkey_bus, TYPE_S3_TOUCHKEY, 0x20);
 }
 
 static const TypeInfo s3_power_types[] = {
@@ -326,6 +386,11 @@ static const TypeInfo s3_power_types[] = {
         .instance_size = sizeof(S3FuelGauge),
         .instance_init = fg_init,
         .class_init = fg_class_init,
+    }, {
+        .name = TYPE_S3_TOUCHKEY,
+        .parent = TYPE_I2C_SLAVE,
+        .instance_size = sizeof(S3TouchKey),
+        .class_init = touchkey_class_init,
     },
 };
 

@@ -120,6 +120,7 @@ struct Exynos4412State {
     I2CBus *i2c[EXYNOS4412_I2C_NUMBER];
     I2CBus *i2c_fuel;          /* i2c-gpio bus 14 on GPF1(4)/GPF1(5) */
     I2CBus *i2c_if_pmic;       /* i2c-gpio bus 17 on GPM2(1)/GPM2(0) */
+    I2CBus *i2c_touchkey;      /* i2c-gpio bus 8 on GPL0(1)/GPL0(2) */
 
     MemoryRegion irom;
     MemoryRegion irom_mirror;

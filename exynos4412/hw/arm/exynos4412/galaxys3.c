@@ -180,7 +180,7 @@ static void galaxys3_init(MachineState *machine)
     /* PMIC (I2C7), charger/MUIC MFD (GPIO I2C 17), fuel gauge (GPIO I2C 14),
      * as registered by mach-midas.c for the M0 board */
     s3_power_attach(gms->soc.i2c[7], gms->soc.i2c_if_pmic, gms->soc.i2c_fuel,
-                    OBJECT(machine));
+                    gms->soc.i2c_touchkey, OBJECT(machine));
 
     gms->keys = qemu_input_handler_register(DEVICE(&gms->soc),
                                             &galaxys3_key_handler);

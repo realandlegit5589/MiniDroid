@@ -12,8 +12,9 @@
 
 #define TYPE_S3_REGCHIP     "s3-i2c-regchip"
 #define TYPE_S3_FUELGAUGE   "s3-max17047"
+#define TYPE_S3_TOUCHKEY    "s3-cypress-touchkey"
 
 void s3_power_attach(I2CBus *pmic_bus, I2CBus *mfd_bus, I2CBus *fg_bus,
-                     Object *machine);
+                     I2CBus *touchkey_bus, Object *machine);
 
 #endif
