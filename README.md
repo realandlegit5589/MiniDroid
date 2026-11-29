@@ -54,6 +54,34 @@ The S3's Mali-400 is not emulated; OpenGL ES runs in the guest, in software:
 
 Apps therefore get hardware-accelerated drawing through hwui (GLES 2.0), and GLES 2.0 games and TouchWiz effects work, rendered by the emulated CPUs. There is no host GPU acceleration.
 
+### Wi-Fi and sound: `exynos4412/guest/`
+
+The S3's Broadcom Wi-Fi chip is not emulated; Android sees a working Wi-Fi
+adapter anyway:
+- QEMU has two `usb-netserial` links.  `serial=mgmt` is an always-on
+  point-to-point link (`tun0`, 10.0.3.15, no default route) for adb and the
+  app; `serial=wlan,ethernet=on` carries whole Ethernet frames to a TAP
+  interface, `wlan0`, created by `minidroid-netd`.
+- `minidroid-wifid` replaces `wpa_supplicant` and `p2p_supplicant` (same init
+  services): it speaks the supplicant control protocol and reports one open
+  network, **MiniDroid**.  Connecting is immediate; Android then runs its own
+  DHCP client on `wlan0` and gets 10.0.2.15, gateway 10.0.2.2 and DNS
+  10.0.2.3 from QEMU.
+- The ramdisk's `dhd.ko` is patched so that its init/exit return 0, which
+  lets Samsung's Wi-Fi HAL "load the driver" with no chip present.
+
+Sound: `audio_hw.c` replaces Samsung's primary audio HAL (written for the
+WM1811 codec) and plays 48 kHz stereo on QEMU's `usb-audio` card, which QEMU
+sends to the host's audio (`-audiodev pa|pipewire|alsa|...`).
+
+### Firmware profiles
+
+`s3-firmware.py prepare` builds the **full** firmware by default: boot
+animation, setup wizard, every app.  `--lite` is meant for slow hosts
+(phones): no boot animation, and on the first boot the setup wizard is
+skipped, the apps in `minidroid-disable.txt` are turned off and UI
+animations are halved.  The app's controls menu can turn those apps back on.
+
 ### Android app: `android-app/`
 
 The app runs `libqemu.so -M galaxys3 -smp 4 -m 1G` in a foreground service:
@@ -70,10 +98,13 @@ The app runs `libqemu.so -M galaxys3 -smp 4 -m 1G` in a foreground service:
 | Stock I9300UBELL6 (Android 4.1.2, kernel 3.0.31) boots to the TouchWiz lock screen and home screen | ✅ about 3½ minutes to `sys.boot_completed` on a 4-core host |
 | Display (FIMD/s3cfb), USB touchscreen and keyboard, GPX hardware keys | ✅ |
 | OpenGL ES 2.0 in apps (hwui, wallpaper), GLES 1.x composition | ✅ software rendering, see *Graphics* |
-| Network: ADB over TCP (`adb connect 127.0.0.1:15555`), slirp user networking | ✅ DNS needs a host resolver |
-| Battery (MAX17047/MAX77693), RTC, temperature ADC, USB audio card | ✅ reported as 100 %, 4.2 V, 25 °C |
+| Wi-Fi: Settings > Wi-Fi > "MiniDroid" (open network) gives internet through QEMU user networking; works in the setup wizard | ✅ see *Wi-Fi* |
+| Sound: Android audio plays on the host (PulseAudio / PipeWire / ALSA) | ✅ output only, the microphone records silence |
+| ADB over an always-on management link (`adb connect 127.0.0.1:15555`), also with Wi-Fi off | ✅ |
+| Battery (MAX17047/MAX77693), RTC, temperature ADC | ✅ reported as 100 %, 4.2 V, 25 °C |
+| Desktop AppImage (x86-64 Linux) with window, sound and Wi-Fi | ✅ see *Building*, step 5 |
 | Speed | ⚠️ Everything, GL included, runs on emulated Cortex-A9s. The first minutes after boot are slow, and Android may kill a background app or two for not responding |
-| Not emulated | Mali-400 (software GL instead), Melfas touch IC (USB touch instead), WM1811 codec (USB audio instead), XMM6262 modem, Wi-Fi/Bluetooth, camera, GPS |
+| Not emulated | Mali-400 (software GL instead), Melfas touch IC (USB touch instead), WM1811 codec (USB audio instead), BCM4334 Wi-Fi chip (see *Wi-Fi*), XMM6262 modem, Bluetooth, NFC, camera, GPS |
 
 ## Building
 
@@ -115,12 +146,31 @@ python3 scripts/s3-debug-boot.py --qemu build-linux/qemu-system-arm \
 This dumps every CPU's registers and the kernel log ring buffer from guest RAM.
 
 ### 4. Android arm64 binary and APK
+Prepare the images with `--lite` for phones.
 ```bash
 ./scripts/fetch-android-deps.sh
 ./scripts/build-android-deps.sh
 ./scripts/build-android-qemu.sh      # only the galaxys3 board is enabled
 ./scripts/build-apk.sh               # packs images/ from step 2
 ```
+
+### 5. Desktop AppImage (x86-64 Linux)
+```bash
+# QEMU with a GTK window and audio back-ends (Debian/Ubuntu packages:
+# libgtk-3-dev libsdl2-dev libpulse-dev libpipewire-0.3-dev libasound2-dev libslirp-dev)
+mkdir -p build-appimage && cd build-appimage
+../qemu-11.1.3/configure --target-list=arm-softmmu --prefix=/usr --enable-gtk \
+    --enable-sdl --enable-pa --enable-pipewire --enable-alsa \
+    --audio-drv-list=pa,pipewire,alsa,sdl --enable-slirp --disable-docs \
+    --disable-tools --disable-opengl --disable-qom-cast-debug
+ninja qemu-system-arm && cd ..
+python3 scripts/s3-firmware.py prepare <I9300 .tar.md5> --out images-full/
+scripts/build-appimage.sh images-full/        # -> MiniDroid-GalaxyS3-x86_64.AppImage
+```
+Run the AppImage; the first run copies the phone's images to
+`~/.local/share/minidroid-s3` (`--reset` starts over, `--help` lists the
+options and keys).  View > Zoom To Fit scales the window.  The AppImage
+contains your firmware: keep it for personal use.
 
 ### Changing the boot ROM
 Edit `exynos4412/firmware/irom.S` and run `scripts/gen-irom.sh`. This needs

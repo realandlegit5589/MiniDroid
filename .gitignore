@@ -38,3 +38,9 @@ __pycache__/
 # Guest GL driver build (scripts/build-gles.sh) and its outputs
 build-gles/
 exynos4412/firmware/overlay/system/lib/egl/
+
+# Desktop AppImage build (scripts/build-appimage.sh)
+build-appimage/
+build-appimage-tools/
+*.AppImage
+images-full/

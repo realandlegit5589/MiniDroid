@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# MiniDroid Galaxy S3 launcher (inside the AppImage: usr/bin/minidroid-s3).
+#
+# The first run copies the bundled Galaxy S3 images to
+#   ${MINIDROID_HOME:-${XDG_DATA_HOME:-~/.local/share}/minidroid-s3}
+# (the 16 GB eMMC is sparse: about 2 GB on disk), then every run boots them in
+# a window.  The emulated phone keeps its data there between runs.
+set -euo pipefail
+
+HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+SHARE="$HERE/../share/minidroid-s3"
+DATA="${MINIDROID_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/minidroid-s3}"
+QEMU="$HERE/qemu-system-arm"
+ADB_PORT="${MINIDROID_ADB_PORT:-15555}"
+HEADLESS=0
+
+usage() {
+    cat <<EOF
+MiniDroid: Samsung Galaxy S3 (GT-I9300, Android 4.1.2) emulator
+
+Usage: ${APPIMAGE:-minidroid-s3} [options] [-- extra QEMU arguments]
+  --reset           delete the emulated phone's data and start fresh
+  --headless        no window; VNC on 127.0.0.1:5900 instead
+  --adb-port N      host port for adb (default $ADB_PORT): adb connect 127.0.0.1:N
+  --data DIR        where the phone's images live (default $DATA)
+  -h, --help        this text
+
+Keys: Home = Home, F7 = Power, F9 / PgUp = Volume up, F8 / PgDn = Volume down,
+      Esc = Back, Menu or Insert = Menu.  The mouse is the touchscreen.
+      Ctrl+Alt+G releases the mouse; View > Zoom To Fit scales the window.
+Wi-Fi: in Android, Settings > Wi-Fi > "MiniDroid" gives internet access.
+Sound: played through PulseAudio / PipeWire (MINIDROID_AUDIO=pa|pipewire|alsa|sdl|none).
+EOF
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --reset) RESET=1 ;;
+        --headless) HEADLESS=1 ;;
+        --adb-port) ADB_PORT="$2"; shift ;;
+        --data) DATA="$2"; shift ;;
+        -h|--help) usage; exit 0 ;;
+        --) shift; break ;;
+        *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
+    esac
+    shift
+done
+
+if [ "${RESET:-0}" = 1 ] && [ -d "$DATA" ]; then
+    echo "Deleting $DATA"
+    rm -rf "$DATA"
+fi
+
+bundled="$(cat "$SHARE/version" 2>/dev/null || echo 0)"
+if [ ! -f "$DATA/emmc.img" ]; then
+    mkdir -p "$DATA"
+    echo "First run: copying the Galaxy S3 images to $DATA (about 2 GB, a minute or two)..."
+    for f in zImage ramdisk.cpio.gz cmdline; do
+        cp "$SHARE/images/$f" "$DATA/$f"
+    done
+    cp --sparse=always "$SHARE/images/emmc.img" "$DATA/emmc.img.tmp"
+    mv "$DATA/emmc.img.tmp" "$DATA/emmc.img"
+    echo "$bundled" > "$DATA/version"
+elif [ "$(cat "$DATA/version" 2>/dev/null || echo 0)" != "$bundled" ]; then
+    # Kernel, ramdisk and command line are not user data: always use ours
+    for f in zImage ramdisk.cpio.gz cmdline; do
+        cp "$SHARE/images/$f" "$DATA/$f"
+    done
+    echo "Note: this AppImage has a newer Galaxy S3 system image.  Your phone's"
+    echo "data was kept; run with --reset to start from the new image."
+fi
+
+audio="${MINIDROID_AUDIO:-}"
+if [ -z "$audio" ]; then
+    rt="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+    if [ -S "$rt/pulse/native" ] || [ -n "${PULSE_SERVER:-}" ]; then
+        audio=pa                    # PulseAudio, or PipeWire's pulse server
+    elif [ -S "$rt/pipewire-0" ]; then
+        audio=pipewire
+    else
+        audio=alsa
+    fi
+fi
+
+smp=$(nproc 2>/dev/null || echo 4)
+[ "$smp" -gt 4 ] && smp=4
+
+if [ "$HEADLESS" = 1 ]; then
+    display=(-display none -vnc 127.0.0.1:0)
+else
+    display=(-display gtk,zoom-to-fit=on,show-tabs=off -name "Galaxy S3 (MiniDroid)")
+fi
+
+echo "Booting the Galaxy S3 (adb: adb connect 127.0.0.1:$ADB_PORT; console log: $DATA/console.log)"
+exec "$QEMU" \
+    -M galaxys3 -m 1G -smp "$smp" \
+    -kernel "$DATA/zImage" \
+    -initrd "$DATA/ramdisk.cpio.gz" \
+    -append "$(cat "$DATA/cmdline")" \
+    -drive "if=sd,index=0,format=raw,file=$DATA/emmc.img" \
+    -device usb-touchscreen \
+    -device usb-kbd \
+    -netdev "user,id=mgmt,net=10.0.3.0/24,hostfwd=tcp:127.0.0.1:$ADB_PORT-10.0.3.15:5555" \
+    -device usb-netserial,netdev=mgmt,serial=mgmt \
+    -netdev user,id=wlan \
+    -device usb-netserial,netdev=wlan,serial=wlan,ethernet=on \
+    -audiodev "$audio,id=snd0" \
+    -device usb-audio,audiodev=snd0 \
+    -serial null -serial null -serial "file:$DATA/console.log" \
+    "${display[@]}" \
+    "$@"
