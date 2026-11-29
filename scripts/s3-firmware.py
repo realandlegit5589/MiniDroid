@@ -250,6 +250,13 @@ on post-fs-data
     setprop service.adb.tcp.port 5555
 
 on boot
+    # Never suspend to RAM: the S3 kernel halts the CPU and expects the PMU
+    # to power it down until a wake-up.  The emulated PMU does not, so the
+    # kernel panics ("sleep resumed to originator?") with its console
+    # already suspended, and Samsung's handler reboots the phone a few
+    # minutes after the screen goes off.  Screen-off (early suspend) and CPU
+    # idle are unaffected.
+    write /sys/power/wake_lock minidroid-nosuspend
     # Shell on the emulated UART console (ttySAC2), independent of adbd
     start console
     # FIMG2D (2D blitter) is not emulated: blits would time out and nothing
