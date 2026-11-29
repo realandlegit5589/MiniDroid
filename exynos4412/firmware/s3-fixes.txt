@@ -9,6 +9,8 @@
 #
 # A line prefixed with "gles" applies only when scripts/build-gles.sh has
 # put the GL libraries into the overlay; "nogles" lines apply otherwise.
+# "lite" lines apply only with s3-firmware.py prepare --lite (slow hosts such
+# as phones), "full" lines only without it.
 #
 # Anything placed under exynos4412/firmware/overlay/system/ is copied over
 # the SYSTEM partition afterwards (e.g. an AOSP 4.1 gralloc.default.so).
@@ -41,15 +43,20 @@ disable /lib/hw/gralloc.smdk4x12.so /lib/hw/gralloc.exynos4.so
 # NOT be set: it makes SurfaceFlinger demand an EGL_SLOW_CONFIG config.)
 prop    debug.hwui.render_dirty_regions=false
 # The boot animation redraws continuously in software while Android starts
-prop    debug.sf.nobootanimation=1
+lite    prop    debug.sf.nobootanimation=1
+# minidroid-firstboot trims the system (wizard, apps, animations) only here
+lite    prop    ro.minidroid.lite=1
 
 # --- Hardware without an emulated counterpart -------------------------------
 # Camera ISP, MFC video codec, GPS and NFC chips are absent; their HALs probe
 # hardware on load and block system_server in a few cases.
 disable /lib/hw/camera.smdk4x12.so
+# The WM1811 codec is not emulated: sound goes to QEMU's usb-audio (ALSA card
+# 0, 48 kHz), which Samsung's audio HAL cannot drive.  The overlay's
+# lib/hw/audio.primary.smdk4x12.so (exynos4412/guest/audio_hw.c) replaces it.
+disable /lib/hw/audio.primary.smdk4x12.so
 disable /lib/hw/gps.exynos4.so
 
 # --- Device identity / boot behaviour ------------------------------------
 prop    ro.kernel.qemu.minidroid=1
 prop    persist.sys.usb.config=adb
-prop    wifi.interface=eth0

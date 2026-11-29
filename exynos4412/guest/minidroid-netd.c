@@ -1,10 +1,22 @@
 /*
  * minidroid-netd: guest side of the MiniDroid Galaxy S3 network link.
  *
- * Bridges a TUN interface (tun0, 10.0.2.15/24, default route) to the QEMU
- * "usb-netserial" device (a PL2303 seen as /dev/ttyUSB0) using SLIP framing
- * (RFC 1055).  The stock GT-I9300 kernel has TUN and the PL2303 driver but no
- * async PPP or USB-Ethernet, so this is the smallest path to IP networking.
+ * Bridges a TUN/TAP interface to a QEMU "usb-netserial" device (a PL2303
+ * seen as /dev/ttyUSBn) using SLIP framing (RFC 1055).  The stock GT-I9300
+ * kernel has TUN and the PL2303 driver but no async PPP or USB-Ethernet, so
+ * this is the smallest path to IP networking.
+ *
+ *   minidroid-netd <tty>               tun0 10.0.2.15/24 + default route
+ *   minidroid-netd <tty> mgmt          tun0 10.0.3.15/24, no default route
+ *                                      (always-on link for adb)
+ *   minidroid-netd <tty> tap <ifname>  TAP Ethernet interface, left down and
+ *                                      unconfigured: the emulated Wi-Fi
+ *                                      adapter (wlan0), which Android brings
+ *                                      up and configures with DHCP.  The
+ *                                      device needs ethernet=on.
+ *
+ * <tty> is a path, or @<serial> for the ttyUSB whose USB device has that
+ * serial number (QEMU: -device usb-netserial,serial=<serial>).
  *
  * Freestanding (no libc) so it runs on the 3.0 kernel; see nolibc-arm.h.
  * Started by /init.minidroid.rc, which s3-firmware.py adds to the ramdisk.
@@ -25,6 +37,10 @@
 #define SOCK_DGRAM      2
 #define TUNSETIFF       0x400454ca
 #define IFF_TUN         0x0001
+#define IFF_TAP         0x0002
+#define SIOCSIFHWADDR   0x8924
+#define ARPHRD_ETHER    1
+#define O_RDONLY        0
 #define IFF_NO_PI       0x1000
 #define IFF_UP          0x1
 #define IFF_RUNNING     0x40
@@ -72,11 +88,17 @@ struct termios_k {
     unsigned char cc[19];
 };
 
-/* 10.0.2.15 / 255.255.255.0 in network byte order (little-endian CPU) */
+/* 10.0.x.15 / 255.255.255.0 in network byte order (little-endian CPU) */
 #define IP_GUEST    (10u | (0u << 8) | (2u << 16) | (15u << 24))
+#define IP_MGMT     (10u | (0u << 8) | (3u << 16) | (15u << 24))
 #define IP_NETMASK  (255u | (255u << 8) | (255u << 16) | (0u << 24))
 
 static const char *tty_path = "/dev/ttyUSB0";
+static char tty_buf[32];
+static const char *ifname = "tun0";
+static int tap_mode;
+/* Locally administered, fixed: Android keeps Wi-Fi settings per MAC */
+static const unsigned char tap_mac[6] = { 0x02, 0x00, 0x53, 0x33, 0x00, 0x15 };
 
 static void die(const char *msg)
 {
@@ -94,6 +116,52 @@ static void set_name(char *dst, const char *src)
     }
 }
 
+static int streq(const char *a, const char *b)
+{
+    while (*a && *a == *b) {
+        a++, b++;
+    }
+    return *a == *b;
+}
+
+/* "@serial" -> /dev/ttyUSBn whose USB device reports that serial number */
+static const char *find_tty(const char *serial)
+{
+    static const char digits[] = "0123456789";
+    for (int tries = 0; tries < 60; tries++) {
+        for (int n = 0; n < 10; n++) {
+            char path[64];
+            char got[32];
+            int len = 21;
+            memcpy(path, "/sys/class/tty/ttyUSB", len);
+            path[len++] = digits[n];
+            memcpy(path + len, "/device/../../serial", 21);
+            int fd = open(path, O_RDONLY);
+            if (fd < 0) {
+                continue;
+            }
+            ssize_t r = read(fd, got, sizeof(got) - 1);
+            close(fd);
+            if (r <= 0) {
+                continue;
+            }
+            got[r] = 0;
+            if (got[r - 1] == '\n') {
+                got[r - 1] = 0;
+            }
+            if (streq(got, serial)) {
+                memcpy(tty_buf, "/dev/ttyUSB", 11);
+                tty_buf[11] = digits[n];
+                tty_buf[12] = 0;
+                return tty_buf;
+            }
+        }
+        sleep(1);                   /* USB still enumerating */
+    }
+    die("no ttyUSB with that USB serial");
+    return 0;
+}
+
 static int open_tun(void)
 {
     struct ifreq_k ifr;
@@ -106,8 +174,8 @@ static int open_tun(void)
         return -1;
     }
     memset(&ifr, 0, sizeof(ifr));
-    set_name(ifr.name, "tun0");
-    ifr.u.flags = IFF_TUN | IFF_NO_PI;
+    set_name(ifr.name, ifname);
+    ifr.u.flags = (tap_mode ? IFF_TAP : IFF_TUN) | IFF_NO_PI;
     if (ioctl(fd, TUNSETIFF, &ifr) < 0) {
         close(fd);
         return -1;
@@ -121,7 +189,7 @@ static void set_addr(int s, unsigned long req, unsigned int addr)
     struct sockaddr_in_k *sin = (struct sockaddr_in_k *)&ifr.u.addr;
 
     memset(&ifr, 0, sizeof(ifr));
-    set_name(ifr.name, "tun0");
+    set_name(ifr.name, ifname);
     sin->family = AF_INET;
     sin->addr = addr;
     if (ioctl(s, req, &ifr) < 0) {
@@ -129,7 +197,29 @@ static void set_addr(int s, unsigned long req, unsigned int addr)
     }
 }
 
-static void configure_if(void)
+static void configure_tap(void)
+{
+    struct ifreq_k ifr;
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+
+    if (s < 0) {
+        die("socket");
+    }
+    memset(&ifr, 0, sizeof(ifr));
+    set_name(ifr.name, ifname);
+    ifr.u.addr.family = ARPHRD_ETHER;
+    memcpy(ifr.u.addr.data, tap_mac, 6);
+    if (ioctl(s, SIOCSIFHWADDR, &ifr) < 0) {
+        puts_err("minidroid-netd: set MAC failed\n");
+    }
+    memset(&ifr, 0, sizeof(ifr));
+    set_name(ifr.name, ifname);
+    ifr.u.mtu = MTU;
+    ioctl(s, SIOCSIFMTU, &ifr);
+    close(s);
+}
+
+static void configure_if(int mgmt)
 {
     struct ifreq_k ifr;
     struct rtentry_k rt;
@@ -138,11 +228,11 @@ static void configure_if(void)
     if (s < 0) {
         die("socket");
     }
-    set_addr(s, SIOCSIFADDR, IP_GUEST);
+    set_addr(s, SIOCSIFADDR, mgmt ? IP_MGMT : IP_GUEST);
     set_addr(s, SIOCSIFNETMASK, IP_NETMASK);
 
     memset(&ifr, 0, sizeof(ifr));
-    set_name(ifr.name, "tun0");
+    set_name(ifr.name, ifname);
     ifr.u.mtu = MTU;
     ioctl(s, SIOCSIFMTU, &ifr);
     ioctl(s, SIOCGIFFLAGS, &ifr);
@@ -150,12 +240,16 @@ static void configure_if(void)
     if (ioctl(s, SIOCSIFFLAGS, &ifr) < 0) {
         puts_err("minidroid-netd: ifup failed\n");
     }
+    if (mgmt) {
+        close(s);
+        return;
+    }
 
     memset(&rt, 0, sizeof(rt));
     rt.dst.family = AF_INET;
     rt.genmask.family = AF_INET;
     rt.flags = RTF_UP;
-    rt.dev = "tun0";
+    rt.dev = (char *)ifname;
     if (ioctl(s, SIOCADDRT, &rt) < 0 && errno_v != EEXIST) {
         puts_err("minidroid-netd: default route failed\n");
     }
@@ -228,16 +322,31 @@ int main(int argc, char **argv)
     int esc = 0, overflow = 0;
     int tun, tty;
 
+    int mgmt = 0;
+
     if (argc > 1) {
-        tty_path = argv[1];
+        tty_path = argv[1][0] == '@' ? find_tty(argv[1] + 1) : argv[1];
+    }
+    if (argc > 2 && streq(argv[2], "mgmt")) {
+        mgmt = 1;
+    } else if (argc > 3 && streq(argv[2], "tap")) {
+        tap_mode = 1;
+        ifname = argv[3];
     }
     tun = open_tun();
     if (tun < 0) {
-        die("cannot create tun0");
+        die("cannot create the TUN/TAP interface");
     }
-    configure_if();
+    if (tap_mode) {
+        configure_tap();
+    } else {
+        configure_if(mgmt);
+    }
     tty = open_tty();
-    puts_err("minidroid-netd: tun0 (10.0.2.15) <-> ");
+    puts_err("minidroid-netd: ");
+    puts_err(ifname);
+    puts_err(tap_mode ? " (TAP)" : mgmt ? " (10.0.3.15)" : " (10.0.2.15)");
+    puts_err(" <-> ");
     puts_err(tty_path);
     puts_err(" up\n");
 

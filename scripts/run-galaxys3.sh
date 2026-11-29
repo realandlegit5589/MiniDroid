@@ -9,6 +9,9 @@
 #   ADB_PORT=15555      host port forwarded to the guest's adbd (adb connect)
 #   AUDIODEV=none       QEMU audio backend (pa, alsa, coreaudio, wav, none)
 #
+# Networking: an always-on management link (adb) and the emulated Wi-Fi
+# adapter: in Android, Wi-Fi > "MiniDroid" (QEMU user networking, 10.0.2.x).
+#
 # Host keys: Home = Home, F7 = Power, F9/PgUp = Volume up, F8/PgDn = Volume
 # down, Esc = Back, Menu/Insert = Menu (via the USB keyboard).  The mouse is
 # the touchscreen.  Kernel console (ttySAC2) is printed on stdio.
@@ -44,8 +47,10 @@ exec "$QEMU" \
     -drive "if=sd,index=0,format=raw,file=$IMG/emmc.img" \
     -device usb-touchscreen \
     -device usb-kbd \
-    -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:${ADB_PORT:-15555}-10.0.2.15:5555" \
-    -device usb-netserial,netdev=n0 \
+    -netdev "user,id=mgmt,net=10.0.3.0/24,hostfwd=tcp:127.0.0.1:${ADB_PORT:-15555}-10.0.3.15:5555" \
+    -device usb-netserial,netdev=mgmt,serial=mgmt \
+    -netdev user,id=wlan \
+    -device usb-netserial,netdev=wlan,serial=wlan,ethernet=on \
     -audiodev "${AUDIODEV:-none},id=snd0" \
     -device usb-audio,audiodev=snd0 \
     -serial null -serial null -serial stdio \

@@ -13,6 +13,10 @@
  *   -netdev user,id=n0,hostfwd=tcp:127.0.0.1:15555-10.0.2.15:5555
  *   -device usb-netserial,netdev=n0
  *
+ * With ethernet=on each SLIP frame is a whole Ethernet frame instead, for a
+ * guest TAP interface (the emulated Wi-Fi adapter wlan0): the guest does its
+ * own ARP and DHCP against the netdev.
+ *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms of the GNU General Public License version 2 or later.
  */
@@ -38,8 +42,6 @@ OBJECT_DECLARE_SIMPLE_TYPE(USBNetSerialState, USB_NETSERIAL)
 #define FRAME_MAX       2048
 #define TXQ_SIZE        (256 * 1024)
 
-/* Guest address used by minidroid-netd (QEMU user-net default) */
-static const uint8_t guest_ip[4] = { 10, 0, 2, 15 };
 
 struct USBNetSerialState {
     USBDevice dev;
@@ -60,6 +62,7 @@ struct USBNetSerialState {
 
     uint8_t peer_mac[6];        /* slirp's virtual gateway MAC */
     bool peer_known;
+    bool ethernet;              /* SLIP carries Ethernet frames (TAP) */
 };
 
 /* ---------------------------------------------------------------------- */
@@ -196,13 +199,20 @@ static ssize_t ns_receive(NetClientState *nc, const uint8_t *buf, size_t size)
     if (size < 14) {
         return size;
     }
+    if (s->ethernet) {
+        return slip_queue_packet(s, buf, size) ? size : 0;
+    }
     type = (buf[12] << 8) | buf[13];
     memcpy(s->peer_mac, buf + 6, 6);
     s->peer_known = true;
 
+    /*
+     * The guest end is a point-to-point TUN with no ARP of its own.  Slirp
+     * only ever asks for the guest's address (10.0.2.15, or 10.0.3.15 on
+     * the minidroid-netd "mgmt" link), so answer every request.
+     */
     if (type == ETH_P_ARP && size >= 42 &&
-        buf[20] == 0 && buf[21] == 1 &&                 /* request */
-        !memcmp(buf + 38, guest_ip, 4)) {
+        buf[20] == 0 && buf[21] == 1) {                 /* request */
         ns_send_arp_reply(s, buf);
     } else if (type == ETH_P_IP) {
         if (!slip_queue_packet(s, buf + 14, size - 14)) {
@@ -226,6 +236,12 @@ static void ns_emit_frame(USBNetSerialState *s)
 {
     uint8_t f[14 + FRAME_MAX];
 
+    if (s->ethernet) {
+        if (s->rx_len >= 14) {
+            qemu_send_packet(qemu_get_queue(s->nic), s->rx, s->rx_len);
+        }
+        return;
+    }
     if (s->rx_len < 20 || (s->rx[0] >> 4) != 4) {
         return;                     /* only IPv4 is bridged */
     }
@@ -386,6 +402,7 @@ static void ns_unrealize(USBDevice *dev)
 
 static const Property ns_props[] = {
     DEFINE_NIC_PROPERTIES(USBNetSerialState, conf),
+    DEFINE_PROP_BOOL("ethernet", USBNetSerialState, ethernet, false),
 };
 
 static void ns_class_init(ObjectClass *klass, const void *data)

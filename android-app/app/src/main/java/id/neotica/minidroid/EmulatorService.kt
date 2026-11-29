@@ -204,8 +204,12 @@ class EmulatorService : Service() {
                 "-drive", "if=sd,index=0,format=raw,file=${ImageInstaller.emmcFile(this).absolutePath}",
                 "-device", "usb-touchscreen",
                 "-device", "usb-kbd",
-                "-netdev", "user,id=n0,hostfwd=tcp:127.0.0.1:$ADB_PORT-10.0.2.15:5555",
-                "-device", "usb-netserial,netdev=n0",
+                // Always-on management link (adb) and the emulated Wi-Fi
+                // adapter (Android: Wi-Fi > "MiniDroid"), see run-galaxys3.sh
+                "-netdev", "user,id=mgmt,net=10.0.3.0/24,hostfwd=tcp:127.0.0.1:$ADB_PORT-10.0.3.15:5555",
+                "-device", "usb-netserial,netdev=mgmt,serial=mgmt",
+                "-netdev", "user,id=wlan",
+                "-device", "usb-netserial,netdev=wlan,serial=wlan,ethernet=on",
                 "-audiodev", "none,id=snd0",
                 "-device", "usb-audio,audiodev=snd0",
                 "-serial", "null",

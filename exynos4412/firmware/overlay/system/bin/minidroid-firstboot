@@ -2,6 +2,11 @@
 # MiniDroid (galaxys3): run once per /data, after the first completed boot.
 marker=/data/local/.minidroid-firstboot
 [ -e $marker ] && exit 0
+# Only images prepared with s3-firmware.py --lite (for phones) are trimmed
+if [ "$(getprop ro.minidroid.lite)" != 1 ]; then
+    echo full > $marker
+    exit 0
+fi
 
 # Every animation frame is drawn by emulated CPUs: halve window, transition
 # and animator durations (Settings > Developer options changes them back).

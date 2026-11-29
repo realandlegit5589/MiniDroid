@@ -4,7 +4,7 @@ Prepare stock Samsung Galaxy S3 (GT-I9300) Android 4.1 firmware for the
 MiniDroid `-M galaxys3` QEMU board.
 
     python3 scripts/s3-firmware.py prepare I9300XXDLJ4_*.tar.md5 [more.tar.md5] \
-        --out images/ [--emmc-size 16G] [--no-fixes]
+        --out images/ [--emmc-size 16G] [--no-fixes] [--lite]
 
 Produces in --out:
     zImage            stock kernel, extracted from boot.img
@@ -283,10 +283,34 @@ service md-apps /system/bin/sh /system/bin/minidroid-apps
     oneshot
     user root
 
-service minidroid-netd /system/bin/minidroid-netd /dev/ttyUSB0
+# Two usb-netserial links (see scripts/run-galaxys3.sh):
+#  - serial "mgmt": tun0 10.0.3.15, always up, no default route (adb, app)
+#  - serial "wlan": the emulated Wi-Fi adapter wlan0 (TAP), configured by
+#    Android's Wi-Fi stack (minidroid-wifid stands in for wpa_supplicant)
+service minidroid-netd /system/bin/logwrapper /system/bin/minidroid-netd @mgmt mgmt
+    class main
+    user root
+
+service md-wlan /system/bin/logwrapper /system/bin/minidroid-netd @wlan tap wlan0
     class main
     user root
 """
+
+
+# Ramdisk files patched in place: (path, offset, original bytes, new bytes).
+# dhd.ko (Broadcom BCM4334 driver): its init and exit functions only return
+# 0 ("mov r0, #0; bx lr"), so Samsung's Wi-Fi HAL can load the module (and
+# set its firmware_path parameter) with no SDIO Wi-Fi chip present.
+RAMDISK_BYTE_PATCHES = (
+    ("lib/modules/dhd.ko", 0x4bda4, "0dc0a0e1f0dd2de9", "0000a0e31eff2fe1"),
+    ("lib/modules/dhd.ko", 0x4bd58, "0dc0a0e100d82de9", "0000a0e31eff2fe1"),
+)
+
+# init services whose binary is replaced (stock files stay in /system)
+SERVICE_BINARIES = {
+    "/system/bin/wpa_supplicant": "/system/bin/minidroid-wifid",
+    "/system/bin/p2p_supplicant": "/system/bin/minidroid-wifid",
+}
 
 
 # Services that drive hardware with no emulated counterpart.  cbd keeps
@@ -324,7 +348,20 @@ def patch_ramdisk(path, report):
         if name == "init.rc":
             body = b"import /init.minidroid.rc\n" + body
         if name.endswith(".rc"):
-            body = disable_services(body.decode("latin1"), report).encode("latin1")
+            text = disable_services(body.decode("latin1"), report)
+            for old, new in SERVICE_BINARIES.items():
+                if old + " " in text or old + "\n" in text:
+                    text = text.replace(old + " ", new + " ").replace(old + "\n", new + "\n")
+                    log(report, f"Ramdisk: {name}: {old} -> {new}")
+            body = text.encode("latin1")
+        for fpath, off, old, new in RAMDISK_BYTE_PATCHES:
+            if name == fpath:
+                old_b, new_b = bytes.fromhex(old), bytes.fromhex(new)
+                if body[off:off + len(old_b)] == old_b:
+                    body = body[:off] + new_b + body[off + len(new_b):]
+                    log(report, f"Ramdisk: patched {fpath} @{off:#x}")
+                else:
+                    log(report, f"Ramdisk: {fpath} @{off:#x} differs, not patched")
         patched.append((name, fields, body))
     tmpl = next(e[1] for e in entries if e[0] == "init.rc")
     rc_fields = list(tmpl)
@@ -424,7 +461,7 @@ def have_gles():
                for drv in ("minidroid", "swiftshader"))
 
 
-def apply_fixes(system_raw, workdir, report):
+def apply_fixes(system_raw, workdir, report, lite=False):
     """Apply exynos4412/firmware/s3-fixes.txt to SYSTEM with debugfs."""
     debugfs = need("debugfs")
     cmds = []
@@ -439,6 +476,10 @@ def apply_fixes(system_raw, workdir, report):
         op, *args = line.split()
         if op in ("gles", "nogles"):
             if (op == "gles") != gles:
+                continue
+            op, *args = args
+        if op in ("lite", "full"):
+            if (op == "lite") != lite:
                 continue
             op, *args = args
         if op == "disable":                 # rename blob so the HAL loader skips it
@@ -634,7 +675,7 @@ def cmd_prepare(args):
             if src:
                 raw = src
                 if name == "SYSTEM" and not args.no_fixes:
-                    apply_fixes(raw, work, report)
+                    apply_fixes(raw, work, report, lite=args.lite)
                 copy_into(disk, first * SECTOR, raw, limit)
                 log(report, f"p{parts.index((_n, first, last)) + 1:<2} {name:<9} <- {img}")
             elif fs == "ext4":
@@ -667,6 +708,10 @@ def main():
     p.add_argument("--no-fixes", action="store_true",
                    help="leave SYSTEM byte-identical to the firmware")
     p.add_argument("--keep-work", action="store_true")
+    p.add_argument("--lite", action="store_true",
+                   help="for slow hosts (phones): no boot animation; on the first "
+                        "boot skip the setup wizard, disable background apps "
+                        "(minidroid-disable.txt) and halve UI animations")
     p = sub.add_parser("bootimg", help="unpack a boot.img")
     p.add_argument("bootimg")
     p.add_argument("--out", default=".")
