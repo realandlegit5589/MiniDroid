@@ -11,8 +11,8 @@ android {
         applicationId = "id.neotica.minidroid"
         minSdk = 28
         targetSdk = 34
-        versionCode = 14
-        versionName = "0.3.2"
+        versionCode = 15
+        versionName = "0.3.3"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

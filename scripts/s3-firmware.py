@@ -271,6 +271,18 @@ service md-firstboot /system/bin/sh /system/bin/minidroid-firstboot
     oneshot
     user root
 
+# Re-enable / disable the apps minidroid-firstboot turned off; the MiniDroid
+# app sets the property over adb (overlay/system/bin/minidroid-apps).
+on property:debug.minidroid.apps=enable
+    start md-apps
+on property:debug.minidroid.apps=disable
+    start md-apps
+
+service md-apps /system/bin/sh /system/bin/minidroid-apps
+    disabled
+    oneshot
+    user root
+
 service minidroid-netd /system/bin/minidroid-netd /dev/ttyUSB0
     class main
     user root

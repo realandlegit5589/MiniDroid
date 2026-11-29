@@ -319,7 +319,9 @@ class MainActivity : AppCompatActivity() {
             "Reboot Galaxy S3",
             "View Boot / QEMU Logs",
             "Factory Reset Userdata",
-            "Shut Down Emulator"
+            "Shut Down Emulator",
+            "Turn Samsung / Google Apps Back On",
+            "Turn Samsung / Google Apps Off (faster)"
         )
         AlertDialog.Builder(this)
             .setTitle("MiniDroid Galaxy S3 Controls")
@@ -353,9 +355,52 @@ class MainActivity : AppCompatActivity() {
                         EmulatorService.stopVm(this)
                         finish()
                     }
+                    12 -> setGuestApps(enable = true)
+                    13 -> setGuestApps(enable = false)
                 }
             }
             .show()
+    }
+
+    /**
+     * Turns the apps listed in the guest's /system/etc/minidroid-disable.txt
+     * on or off.  Samsung's pm refuses to run from the adb shell, so this sets
+     * debug.minidroid.apps, which makes init run /system/bin/minidroid-apps as
+     * root; that script reports "enabled" / "disabled" in the same property.
+     */
+    private fun setGuestApps(enable: Boolean) {
+        val mode = if (enable) "enable" else "disable"
+        val done = if (enable) "enabled" else "disabled"
+        Toast.makeText(
+            this,
+            if (enable) "Turning Samsung / Google apps back on (takes a few minutes)..."
+            else "Turning Samsung / Google apps off (takes a few minutes)...",
+            Toast.LENGTH_LONG
+        ).show()
+        thread(name = "GuestApps", isDaemon = true) {
+            val adb = AdbClient()
+            val result = try {
+                adb.shell("setprop debug.minidroid.apps $mode")
+                var state = ""
+                val start = System.currentTimeMillis()
+                while (System.currentTimeMillis() - start < 30 * 60 * 1000L) {
+                    Thread.sleep(5000)
+                    state = adb.shell("getprop debug.minidroid.apps").trim()
+                    if (state == done) break
+                    // The script sets "working" at once; still "enable" after
+                    // a minute means this image has no minidroid-apps
+                    if (state == mode && System.currentTimeMillis() - start > 60_000) break
+                }
+                when (state) {
+                    done -> if (enable) "Samsung / Google apps are back on" else "Samsung / Google apps are off"
+                    mode, "" -> "This Galaxy S3 image does not support this (needs MiniDroid 0.3.3 or newer)"
+                    else -> "Still working on it; check again in a few minutes"
+                }
+            } catch (e: Exception) {
+                "Galaxy S3 not reachable over ADB yet: ${e.message}"
+            }
+            runOnUiThread { Toast.makeText(this, result, Toast.LENGTH_LONG).show() }
+        }
     }
 
     private fun showStorageDialog() {
