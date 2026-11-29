@@ -2,6 +2,13 @@
 # MiniDroid (galaxys3): run once per /data, after the first completed boot.
 marker=/data/local/.minidroid-firstboot
 [ -e $marker ] && exit 0
+# Emulated boots are slow, and Android's screen-off timer starts during boot:
+# with the stock 30 s the screen went dark moments after the setup wizard
+# appeared (and a touch does not wake it, only Power/F7).  Keep it on for 30
+# minutes (Settings > Display > Screen timeout).
+content insert --uri content://settings/system \
+    --bind name:s:screen_off_timeout --bind value:i:1800000
+
 # Only images prepared with s3-firmware.py --lite (for phones) are trimmed
 if [ "$(getprop ro.minidroid.lite)" != 1 ]; then
     echo full > $marker

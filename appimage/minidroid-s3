@@ -88,7 +88,7 @@ smp=$(nproc 2>/dev/null || echo 4)
 if [ "$HEADLESS" = 1 ]; then
     display=(-display none -vnc 127.0.0.1:0)
 else
-    display=(-display gtk,zoom-to-fit=on,show-tabs=off -name "Galaxy S3 (MiniDroid)")
+    display=(-display gtk,zoom-to-fit=on,show-tabs=off,show-cursor=on -name "Galaxy S3 (MiniDroid)")
 fi
 
 echo "Booting the Galaxy S3 (adb: adb connect 127.0.0.1:$ADB_PORT; console log: $DATA/console.log)"
