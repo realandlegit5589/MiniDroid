@@ -19,6 +19,30 @@ import kotlin.concurrent.thread
 
 class EmulatorService : Service() {
 
+    /**
+     * One emulated CPU per fast host core (2..4).  Each guest CPU is a host
+     * thread running flat out under TCG; on big.LITTLE phones such as the
+     * Helio G99 (2x Cortex-A76 + 6x A55) the extra threads would land on
+     * the slow cores, so the guest gets as many CPUs as there are big cores.
+     */
+    private fun guestCpuCount(): Int {
+        val n = Runtime.getRuntime().availableProcessors()
+        fun readNum(path: String): Long? =
+            try { File(path).readText().trim().toLong() } catch (_: Exception) { null }
+        var perCore = (0 until n).map { readNum("/sys/devices/system/cpu/cpu$it/cpu_capacity") }
+        if (perCore.any { it == null }) {
+            perCore = (0 until n).map { readNum("/sys/devices/system/cpu/cpu$it/cpufreq/cpuinfo_max_freq") }
+        }
+        val known = perCore.filterNotNull()
+        val big = if (known.size == n && n > 0) {
+            val top = known.max()
+            known.count { it * 10 >= top * 8 }     // within 80 % of the fastest core
+        } else {
+            n
+        }
+        return big.coerceIn(2, 4).coerceAtMost(maxOf(n, 1))
+    }
+
     companion object {
         const val VNC_PORT = 5901
         const val ADB_PORT = 15555
@@ -167,7 +191,7 @@ class EmulatorService : Service() {
             // Galaxy S3 GT-I9300 on the Exynos4412 board: stock kernel + ramdisk,
             // eMMC on SDHCI2, console on UART2 (ttySAC2), touch + keyboard on USB,
             // IP networking over usb-netserial (SLIP -> slirp), USB audio card.
-            val cpus = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
+            val cpus = guestCpuCount()
             val cmd = listOf(
                 qemuBin.absolutePath,
                 "-L", filesDir.absolutePath,

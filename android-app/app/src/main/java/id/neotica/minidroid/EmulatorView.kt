@@ -2,6 +2,7 @@ package id.neotica.minidroid
 
 import android.content.Context
 import android.graphics.Bitmap
+import java.nio.ByteBuffer
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -49,7 +50,8 @@ class EmulatorView @JvmOverloads constructor(
         setBackgroundColor(Color.parseColor("#0D0F12"))
     }
 
-    fun updateFrame(pixels: IntArray, w: Int, h: Int) {
+    /** [rgbx]: w*h pixels in ARGB_8888 memory order (R,G,B,X), X ignored. */
+    fun updateFrame(rgbx: ByteArray, w: Int, h: Int) {
         synchronized(bitmapLock) {
             if (bitmap.width != w || bitmap.height != h) {
                 bitmap.recycle()
@@ -57,7 +59,10 @@ class EmulatorView @JvmOverloads constructor(
                 srcRect.set(0, 0, w, h)
                 updateDstRect(width, height)
             }
-            bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
+            // The padding byte from VNC is 0: mark the bitmap opaque so it is
+            // drawn without alpha, then bulk-copy the frame (a memcpy).
+            bitmap.setHasAlpha(false)
+            bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(rgbx, 0, w * h * 4))
         }
         postInvalidateOnAnimation()
     }

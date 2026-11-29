@@ -261,6 +261,16 @@ on boot
     # framework on one core.  Keep all four online.
     write /sys/devices/system/cpu/cpufreq/pegasusq/hotplug_lock 4
 
+on property:sys.boot_completed=1
+    start md-firstboot
+
+# Once per /data: shorter UI animations (overlay/system/bin/minidroid-firstboot).
+# Jelly Bean's init limits service names to 16 characters.
+service md-firstboot /system/bin/sh /system/bin/minidroid-firstboot
+    disabled
+    oneshot
+    user root
+
 service minidroid-netd /system/bin/minidroid-netd /dev/ttyUSB0
     class main
     user root

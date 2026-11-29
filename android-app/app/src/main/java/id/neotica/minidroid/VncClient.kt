@@ -24,7 +24,8 @@ class VncClient(
     private val host: String = "127.0.0.1",
     private val port: Int = EmulatorService.VNC_PORT,
     private val onConnected: (width: Int, height: Int) -> Unit,
-    private val onFrame: (pixels: IntArray, width: Int, height: Int) -> Unit,
+    /** [rgbx]: w*h pixels, 4 bytes each in R,G,B,X order (Bitmap ARGB_8888 memory layout). */
+    private val onFrame: (rgbx: ByteArray, width: Int, height: Int) -> Unit,
     private val onDisconnected: (String) -> Unit
 ) {
     @Volatile
@@ -199,10 +200,13 @@ class VncClient(
 
         fbWidth = w
         fbHeight = h
-        val pixels = IntArray(w * h)
-        var rawBuf = ByteArray(w * h * 4)
+        // Frame in Bitmap.Config.ARGB_8888 memory order (R,G,B,A bytes), so
+        // Raw rectangles are read straight into it and the view copies it in
+        // bulk: no per-pixel work on the phone's CPU.
+        val frame = ByteArray(w * h * 4)
+        val stride = w * 4
 
-        // 5. SetPixelFormat: 32bpp, little-endian xRGB8888 (R<<16 | G<<8 | B)
+        // 5. SetPixelFormat: 32bpp, little-endian, red in the low byte
         synchronized(writeLock) {
             output.writeByte(0) // SetPixelFormat
             output.writeByte(0)
@@ -214,9 +218,9 @@ class VncClient(
             output.writeShort(255) // red-max
             output.writeShort(255) // green-max
             output.writeShort(255) // blue-max
-            output.writeByte(16)   // red-shift
+            output.writeByte(0)    // red-shift
             output.writeByte(8)    // green-shift
-            output.writeByte(0)    // blue-shift
+            output.writeByte(16)   // blue-shift
             output.writeByte(0)
             output.writeShort(0)
 
@@ -248,38 +252,32 @@ class VncClient(
                         val enc = input.readInt()
                         when (enc) {
                             0 -> { // Raw
-                                val bytesNeeded = rw * rh * 4
-                                if (rawBuf.size < bytesNeeded) {
-                                    rawBuf = ByteArray(bytesNeeded)
-                                }
-                                input.readFully(rawBuf, 0, bytesNeeded)
-                                val bb = ByteBuffer.wrap(rawBuf, 0, bytesNeeded)
-                                    .order(ByteOrder.LITTLE_ENDIAN)
+                                val rowBytes = rw * 4
                                 for (row in 0 until rh) {
-                                    val dstRow = (ry + row) * w + rx
-                                    for (col in 0 until rw) {
-                                        val px = bb.int
-                                        if (dstRow + col in pixels.indices) {
-                                            pixels[dstRow + col] = px or -0x1000000
-                                        }
+                                    val y = ry + row
+                                    if (y < h && rx + rw <= w) {
+                                        input.readFully(frame, y * stride + rx * 4, rowBytes)
+                                    } else {
+                                        input.skipBytes(rowBytes)
                                     }
                                 }
                             }
                             1 -> { // CopyRect
                                 val sx = input.readUnsignedShort()
                                 val sy = input.readUnsignedShort()
-                                val tmp = IntArray(rw * rh)
+                                val rowBytes = rw * 4
+                                val tmp = ByteArray(rowBytes * rh)
                                 for (row in 0 until rh) {
-                                    System.arraycopy(pixels, (sy + row) * w + sx, tmp, row * rw, rw)
+                                    System.arraycopy(frame, (sy + row) * stride + sx * 4, tmp, row * rowBytes, rowBytes)
                                 }
                                 for (row in 0 until rh) {
-                                    System.arraycopy(tmp, row * rw, pixels, (ry + row) * w + rx, rw)
+                                    System.arraycopy(tmp, row * rowBytes, frame, (ry + row) * stride + rx * 4, rowBytes)
                                 }
                             }
                             else -> throw IOException("Unsupported VNC encoding: $enc")
                         }
                     }
-                    onFrame(pixels, w, h)
+                    onFrame(frame, w, h)
                     requestUpdate(incremental = true, w = w, h = h)
                 }
                 1 -> { // SetColourMapEntries

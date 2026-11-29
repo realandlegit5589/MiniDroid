@@ -13,6 +13,10 @@ NDK="${ANDROID_NDK_HOME:-$HOME/Library/Android/sdk/ndk/27.1.12297006}"
 HOST_TAG="$(uname -s | tr '[:upper:]' '[:lower:]')-x86_64"     # darwin-x86_64 or linux-x86_64
 TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/$HOST_TAG"
 API=28
+# Optional CPU tuning for one phone, e.g. Helio G99 (Galaxy A07 4G):
+#   ANDROID_QEMU_CFLAGS="-mcpu=cortex-a76"   (ARMv8.2-A: also runs on its A55s)
+# Left empty, the binary runs on any arm64 phone.  Changing it needs a fresh
+# build directory: rm -rf build-android/build
 
 export PATH="$BUILD_ROOT/bin:/opt/homebrew/bin:$TOOLCHAIN/bin:$PATH"
 CC="$TOOLCHAIN/bin/aarch64-linux-android${API}-clang"
@@ -163,7 +167,8 @@ EOF
             --disable-user \
             --disable-bsd-user \
             --disable-linux-user \
-            --extra-cflags="-O2 -I$PREFIX/include" \
+            --disable-qom-cast-debug \
+            --extra-cflags="-O2 ${ANDROID_QEMU_CFLAGS:-} -I$PREFIX/include" \
             --extra-ldflags="-L$PREFIX/lib -l:libandroid-setjmp.a -lintl -llog"
     )
 fi

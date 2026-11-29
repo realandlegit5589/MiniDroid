@@ -25,7 +25,7 @@ object ImageInstaller {
     private const val KEY_SDCARD_MB = "sdcard_size_mb"
 
     // Bump whenever the packed firmware changes (v4 = Galaxy S3 stock 4.1)
-    private const val ROM_VERSION = 5
+    private const val ROM_VERSION = 6
 
     fun imagesDir(context: Context): File = File(context.filesDir, "images").apply { mkdirs() }
     fun keymapsDir(context: Context): File = File(context.filesDir, "keymaps").apply { mkdirs() }

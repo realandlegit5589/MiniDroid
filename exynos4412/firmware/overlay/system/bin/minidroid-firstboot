@@ -1,0 +1,12 @@
+#!/system/bin/sh
+# MiniDroid (galaxys3): run once, after the first completed boot.
+# Every animation frame is drawn by emulated CPUs, so halve the window,
+# transition and animator durations (Settings > Developer options changes
+# them back).  Takes effect from the next screen transition / boot.
+marker=/data/local/.minidroid-firstboot
+[ -e $marker ] && exit 0
+for key in window_animation_scale transition_animation_scale animator_duration_scale; do
+    content insert --uri content://settings/system \
+        --bind name:s:$key --bind value:s:0.5
+done
+echo done > $marker

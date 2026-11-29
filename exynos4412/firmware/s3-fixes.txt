@@ -40,6 +40,8 @@ disable /lib/hw/gralloc.smdk4x12.so /lib/hw/gralloc.exynos4.so
 # full redraws are cheaper with a software rasterizer.  (debug.sf.hw=0 must
 # NOT be set: it makes SurfaceFlinger demand an EGL_SLOW_CONFIG config.)
 prop    debug.hwui.render_dirty_regions=false
+# The boot animation redraws continuously in software while Android starts
+prop    debug.sf.nobootanimation=1
 
 # --- Hardware without an emulated counterpart -------------------------------
 # Camera ISP, MFC video codec, GPS and NFC chips are absent; their HALs probe
