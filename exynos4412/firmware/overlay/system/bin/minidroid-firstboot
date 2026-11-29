@@ -1,12 +1,23 @@
 #!/system/bin/sh
-# MiniDroid (galaxys3): run once, after the first completed boot.
-# Every animation frame is drawn by emulated CPUs, so halve the window,
-# transition and animator durations (Settings > Developer options changes
-# them back).  Takes effect from the next screen transition / boot.
+# MiniDroid (galaxys3): run once per /data, after the first completed boot.
 marker=/data/local/.minidroid-firstboot
 [ -e $marker ] && exit 0
+
+# Every animation frame is drawn by emulated CPUs: halve window, transition
+# and animator durations (Settings > Developer options changes them back).
 for key in window_animation_scale transition_animation_scale animator_duration_scale; do
     content insert --uri content://settings/system \
         --bind name:s:$key --bind value:s:0.5
 done
+
+# Skip the setup wizards (disabled below): mark the device as set up.
+content insert --uri content://settings/secure \
+    --bind name:s:device_provisioned --bind value:s:1
+
+# Turn off background apps for hardware and services the emulator lacks.
+while read -r pkg; do
+    case "$pkg" in ''|'#'*) continue ;; esac
+    pm disable "$pkg" > /dev/null 2>&1
+done < /system/etc/minidroid-disable.txt
+
 echo done > $marker

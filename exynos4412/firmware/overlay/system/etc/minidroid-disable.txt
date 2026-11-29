@@ -1,0 +1,66 @@
+# MiniDroid (galaxys3): packages disabled once, on the first boot, by
+# /system/bin/minidroid-firstboot.  Each is a Dalvik process that starts
+# with the system or on boot broadcasts and runs on the emulated CPUs, for
+# hardware or online services the emulator does not have.  They stay
+# installed: Settings > Application manager > All > (app) > Turn on.
+# One package per line; lines starting with # are ignored.
+
+# Setup wizards (the first-boot script marks the device as provisioned)
+com.sec.android.app.SecSetupWizard
+com.google.android.setupwizard
+com.google.android.partnersetup
+
+# Samsung cloud, sync, push and account-driven services
+com.sec.android.sCloudBackupApp
+com.sec.android.sCloudBackupProvider
+com.sec.android.sCloudRelayData
+com.sec.android.sCloudSync
+com.sec.android.sCloudSyncBrowser
+com.sec.android.sCloudSyncCalendar
+com.sec.android.sCloudSyncContacts
+com.sec.android.sCloudSyncSMemo
+com.sec.android.cloudagent.dropboxoobe
+com.sec.spp.push
+com.sec.chaton
+com.sec.android.app.sns3
+com.tgrape.android.radar
+com.samsung.rcs
+com.samsung.groupcast
+com.samsung.videohub
+com.sec.android.app.gamehub
+com.sec.android.app.samsungapps
+com.sec.android.app.samsungapps.una2
+com.sec.android.Kies
+com.sec.android.app.kieswifi
+com.vlingo.midas
+com.sec.android.app.FlashBarService
+
+# Firmware update, Find My Mobile, factory and diagnostics
+com.wssyncmldm
+com.fmm.dm
+com.fmm.ds
+com.smlds
+com.sec.factory
+com.sec.android.app.sysscope
+
+# Weather / news / stock widgets and their update daemons
+com.sec.android.daemonapp.ap.accuweather
+com.sec.android.daemonapp.ap.yahoonews
+com.sec.android.daemonapp.ap.yahoostock.stockclock
+com.sec.android.widgetapp.ap.hero.accuweather
+com.sec.android.widgetapp.ap.hero.accuweather.widget
+com.sec.android.widgetapp.ap.yahoonews
+com.sec.android.widgetapp.ap.yahoostock.stockclock
+
+# Google and third-party apps (their 2013 versions no longer work online)
+com.google.android.youtube
+com.google.android.gm
+com.google.android.talk
+com.google.android.apps.maps
+com.google.android.street
+com.google.android.googlequicksearchbox
+com.android.vending
+com.dropbox.android
+flipboard.app
+com.android.email
+com.android.exchange
